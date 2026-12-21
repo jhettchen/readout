@@ -4,6 +4,9 @@ A Speechify-style menu-bar app for macOS. Select text anywhere, hit a global
 hotkey, and it starts reading aloud immediately — no paste/run/play-file
 workflow. Local by default, with optional cloud voices.
 
+For longer material there's a **Reader window**: drop in a PDF, EPUB, Word
+document, or article URL and have the whole thing read to you.
+
 ## How it works
 
 - **Global hotkey** (`⌘⇧Space`) → copies your current selection, reads it, and
@@ -11,8 +14,45 @@ workflow. Local by default, with optional cloud voices.
 - **Read Clipboard** menu item → read whatever text you've already copied
   (use this for long pasted articles).
 - **Paste Text…** menu item → read short text you paste/type.
+- **Open Reader…** menu item → open the Reader window for files and URLs.
 - Controls: Play/Pause, Stop, Skip Forward, Skip Back, plus **Engine**, **Voice**,
   and **Speed** pickers.
+
+> Skip Forward/Back move by one audio chunk, not by sentence or paragraph. How
+> far that is depends on the engine: Kokoro streams a chunk per phrase, while
+> `say` and Edge TTS are sliced into fixed ~200 ms chunks. Treat skip as a nudge
+> past a stumble rather than real navigation.
+
+## The Reader window
+
+**Open Reader…** opens a single-page window that is input, drop target, and
+preview all at once. A toolbar across the top holds Browse / Load URL / Engine /
+Voice / Speed; a transport bar along the bottom holds Read / Play-Pause / Stop /
+Skip.
+
+Three ways to get text in:
+
+- **Drag and drop** a file onto the window.
+- **Browse…** to pick a file.
+- Paste a URL into the text area and hit **Load URL** to pull the article text.
+
+Whatever loads lands in the text area as editable plain text — trim the
+front matter or footnotes before hitting **Read**. The status line reports the
+source and word count.
+
+### Supported formats
+
+| Format | Extensions | Extracted with | Notes |
+| --- | --- | --- | --- |
+| PDF | `.pdf` | PyMuPDF | Text-layer only; a scanned PDF with no selectable text is reported as such rather than read as silence |
+| EPUB | `.epub` | ebooklib + BeautifulSoup | Chapters are read in spine order |
+| Word | `.docx` | python-docx | Includes table cell contents |
+| HTML | `.html`, `.htm` | trafilatura | Article text only; boilerplate stripped |
+| Web page | *(URL)* | trafilatura | Fetches, then strips nav/comments |
+| Plain text | `.txt`, `.md`, `.rst`, and anything else | built-in | UTF-8/UTF-16 detected, falls back to latin-1 |
+
+Password-protected PDFs and pages with no readable article text surface a plain
+error in the status line.
 
 ## Engines
 
@@ -50,8 +90,8 @@ curl -L -o models/voices-v1.0.bin \
 ./run.sh
 ```
 
-> The Kokoro model files total ~337 MB. Put them anywhere and set
-> `READOUT_MODELS=/path/to/dir` if you don't want them in `./models`.
+> The Kokoro model files total ~337 MB and are gitignored. Put them anywhere and
+> set `READOUT_MODELS=/path/to/dir` if you don't want them in `./models`.
 
 ## Grant Accessibility permission (required for the hotkey)
 
@@ -97,10 +137,28 @@ READOUT_DEBUG=1 ./run.sh              # verbose debug logging
 READOUT_LOG_FILE=~/kr.log ./run.sh    # also write to a file
 ```
 
+## Layout
+
+```
+src/readout/
+├── app.py        # menu-bar app; marshals all work onto the main thread
+├── engine.py     # Engine interface + Kokoro / say / Edge TTS backends
+├── window.py     # native AppKit Reader window
+├── player.py     # streaming PortAudio playback, play/pause/skip
+├── capture.py    # clipboard round-trip for "read my selection"
+├── hotkey.py     # global hotkey + Accessibility trust check
+├── config.py     # paths, defaults, settings persistence
+├── log.py        # logging setup
+└── sources/      # PDF / EPUB / DOCX / HTML / URL / text extraction
+```
+
 ## Roadmap
 
 - [x] Menu-bar app + global hotkey, local-only Kokoro
 - [x] Streaming playback, play/pause/skip, voice + speed picker
 - [x] Swappable engines: Kokoro (local), macOS `say` (local), Edge TTS (cloud)
-- [ ] Drop a PDF → extract text → read it aloud ("audiobook" mode)
+- [x] Reader window: drop a PDF/EPUB/DOCX or load a URL → read it aloud
+- [ ] True audiobook mode: remember position, resume, chapter navigation
+- [ ] Sentence/paragraph-level skip instead of fixed audio chunks
+- [ ] OCR fallback for scanned PDFs
 - [ ] Browser extension
