@@ -137,6 +137,18 @@ READOUT_DEBUG=1 ./run.sh              # verbose debug logging
 READOUT_LOG_FILE=~/kr.log ./run.sh    # also write to a file
 ```
 
+## Tests
+
+The document extractors are covered by a pytest suite that builds real PDF,
+DOCX, and EPUB fixtures on the fly and never touches the network:
+
+```bash
+uv run pytest
+```
+
+The audio and UI layers (engines, player, menu bar, AppKit window) are not
+covered — they need a sound device and a window server.
+
 ## Layout
 
 ```
@@ -150,6 +162,8 @@ src/readout/
 ├── config.py     # paths, defaults, settings persistence
 ├── log.py        # logging setup
 └── sources/      # PDF / EPUB / DOCX / HTML / URL / text extraction
+
+tests/            # pytest suite covering sources/
 ```
 
 ## Roadmap
