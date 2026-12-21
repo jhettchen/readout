@@ -18,6 +18,8 @@ from AppKit import (
     NSButton,
     NSColor,
     NSFont,
+    NSMenu,
+    NSMenuItem,
     NSOpenPanel,
     NSPopUpButton,
     NSScrollView,
@@ -52,10 +54,67 @@ _STYLE_MASK = 1 | 2 | 4 | 8  # titled | closable | miniaturizable | resizable
 _NSBackingStoreBuffered = 2
 _NSDragOperationNone = 0
 _NSDragOperationCopy = 1
+_NSViewMinXMargin = 1  # flexible left margin: the view tracks the right edge
 _NSViewWidthSizable = 2
+_NSViewMinYMargin = 8  # flexible bottom margin: the view tracks the top edge
 _NSViewHeightSizable = 16
 _NSBezelBorder = 2
 _NSRoundedBezelStyle = 1
+
+# Layout metrics. Origin is bottom-left, so "top" means a large y.
+_PAD = 16  # window edge margin
+_TOOLBAR_H = 62  # label row + control row
+_TRANSPORT_H = 52
+_MIN_SIZE = (640.0, 420.0)
+
+
+def install_main_menu() -> None:
+    """Give the app a main menu, so ⌘V and friends reach the text view.
+
+    macOS routes the standard editing shortcuts through the Edit menu: with
+    no main menu installed there is nothing to dispatch them, so ⌘V does
+    nothing while right-click → Paste still works (the context menu does not
+    use that path). rumps only builds a status-bar menu, so without this the
+    Reader window's text area cannot be pasted into from the keyboard.
+
+    Actions are sent to nil, which walks the responder chain to whatever is
+    focused. Deliberately no Quit item: the status-bar menu's Quit runs the
+    app's own cleanup, whereas terminate: would skip it.
+    """
+    app = NSApplication.sharedApplication()
+    if app.mainMenu() is not None:
+        return
+
+    main = NSMenu.alloc().init()
+
+    app_item = NSMenuItem.alloc().init()
+    main.addItem_(app_item)
+    app_menu = NSMenu.alloc().initWithTitle_("Readout")
+    app_menu.addItemWithTitle_action_keyEquivalent_("Hide Readout", "hide:", "h")
+    app_menu.addItem_(NSMenuItem.separatorItem())
+    app_menu.addItemWithTitle_action_keyEquivalent_("Close Window", "performClose:", "w")
+    app_item.setSubmenu_(app_menu)
+
+    edit_item = NSMenuItem.alloc().init()
+    main.addItem_(edit_item)
+    edit_menu = NSMenu.alloc().initWithTitle_("Edit")
+    for title, action, key in (
+        ("Undo", "undo:", "z"),
+        ("Redo", "redo:", "Z"),  # capital Z means ⇧⌘Z
+        (None, None, None),
+        ("Cut", "cut:", "x"),
+        ("Copy", "copy:", "c"),
+        ("Paste", "paste:", "v"),
+        ("Select All", "selectAll:", "a"),
+    ):
+        if title is None:
+            edit_menu.addItem_(NSMenuItem.separatorItem())
+        else:
+            edit_menu.addItemWithTitle_action_keyEquivalent_(title, action, key)
+    edit_item.setSubmenu_(edit_menu)
+
+    app.setMainMenu_(main)
+    log.debug("Installed main menu (Edit shortcuts now reach the first responder)")
 
 
 class DropView(NSView):
@@ -101,13 +160,17 @@ class ReaderWindow:
 
     # -- construction --------------------------------------------------
     def _build(self) -> None:
-        W, H = 820, 620
+        install_main_menu()
+
+        W, H = 900, 680
         rect = NSMakeRect(0, 0, W, H)
         self._window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             rect, _STYLE_MASK, _NSBackingStoreBuffered, False
         )
         self._window.setTitle_("Readout")
         self._window.setReleasedWhenClosed_(False)
+        self._window.setContentMinSize_(_MIN_SIZE)
+        self._window.center()  # otherwise it opens in the screen's bottom-left
         self._window_delegate = _WindowDelegate.alloc().init()
         self._window.setDelegate_(self._window_delegate)
 
@@ -116,68 +179,116 @@ class ReaderWindow:
         content.on_drop = self._on_drop
         self._window.setContentView_(content)
 
-        # Toolbar (top).
+        # --- Toolbar, pinned to the top edge -------------------------------
+        # Two rows: captions above, controls below.
+        caption_y = H - 24
+        control_y = H - 52
+        top = _NSViewMinYMargin
+        top_right = _NSViewMinYMargin | _NSViewMinXMargin
+
         self._browse_btn = self._button(
-            content, "Browse…", NSMakeRect(12, H - 44, 100, 28), "browse:"
+            content, "Browse…", NSMakeRect(_PAD, control_y - 1, 104, 28), "browse:", top
         )
         self._url_btn = self._button(
-            content, "Load URL", NSMakeRect(120, H - 44, 100, 28), "loadUrl:"
+            content, "Load URL", NSMakeRect(_PAD + 112, control_y - 1, 104, 28),
+            "loadUrl:", top,
         )
+        self._browse_btn.setToolTip_("Open a PDF, EPUB, Word, HTML, or text file")
+        self._url_btn.setToolTip_("Fetch the article text from a URL in the text area")
+
+        # Right-aligned control group: Engine | Voice | Speed.
+        speed_w, voice_w, engine_w, gap = 84, 210, 172, 8
+        speed_x = W - _PAD - speed_w
+        voice_x = speed_x - gap - voice_w
+        engine_x = voice_x - gap - engine_w
+
         self._engine_popup = self._popup(
-            content, NSMakeRect(332, H - 42, 160, 26), "engineChanged:"
+            content, NSMakeRect(engine_x, control_y, engine_w, 26),
+            "engineChanged:", top_right,
         )
         self._voice_popup = self._popup(
-            content, NSMakeRect(500, H - 42, 200, 26), "voiceChanged:"
+            content, NSMakeRect(voice_x, control_y, voice_w, 26),
+            "voiceChanged:", top_right,
         )
         self._speed_popup = self._popup(
-            content, NSMakeRect(708, H - 42, 80, 26), "speedChanged:"
+            content, NSMakeRect(speed_x, control_y, speed_w, 26),
+            "speedChanged:", top_right,
         )
+        for popup, caption, x, w in (
+            (self._engine_popup, "Engine", engine_x, engine_w),
+            (self._voice_popup, "Voice", voice_x, voice_w),
+            (self._speed_popup, "Speed", speed_x, speed_w),
+        ):
+            popup.setToolTip_(caption)
+            self._label(content, NSMakeRect(x + 2, caption_y, w, 14), top_right, 11.0
+                        ).setStringValue_(caption)
 
         for eid, label in ENGINE_LABELS.items():
             self._engine_label_to_id[label] = eid
         self._engine_popup.addItemsWithTitles_(list(ENGINE_LABELS.values()))
         self._speed_popup.addItemsWithTitles_([f"{s:g}x" for s in config.SPEEDS])
 
-        # Text area (middle).
+        # --- Text area, absorbing all resize -------------------------------
         self._scroll, self._text = self._text_area(
-            content, NSMakeRect(0, 44, W, H - 44 - 44)
+            content,
+            NSMakeRect(
+                _PAD, _TRANSPORT_H, W - 2 * _PAD, H - _TOOLBAR_H - _TRANSPORT_H
+            ),
         )
 
-        # Status + transport (bottom).
-        self._status = self._label(content, NSMakeRect(12, 14, 400, 18))
+        # --- Status + transport, pinned to the bottom ----------------------
+        self._status = self._label(
+            content, NSMakeRect(_PAD, 18, 380, 18), _NSViewWidthSizable
+        )
         self._status.setStringValue_(
             "Drop a file, paste text, or paste a URL — then hit Read."
         )
-        self._skipb_btn = self._button(content, "\u23ee", NSMakeRect(426, 8, 60, 30), "skipBack:")
-        self._skipf_btn = self._button(content, "\u23ed", NSMakeRect(494, 8, 60, 30), "skipFwd:")
-        self._stop_btn = self._button(content, "Stop", NSMakeRect(562, 8, 60, 30), "stop:")
-        self._play_btn = self._button(content, "Play", NSMakeRect(630, 8, 70, 30), "togglePlay:")
-        self._read_btn = self._button(content, "Read", NSMakeRect(708, 8, 80, 30), "read:")
 
-    def _button(self, container, title, frame, action):
+        right = _NSViewMinXMargin
+        btn_y, btn_h = 11, 30
+        specs = [
+            ("\u23ee", 48, "skipBack:", "Skip back"),
+            ("\u23ed", 48, "skipFwd:", "Skip forward"),
+            ("Stop", 64, "stop:", "Stop playback"),
+            ("Play", 72, "togglePlay:", "Play or pause"),
+            ("Read", 84, "read:", "Read the text above aloud"),
+        ]
+        x = W - _PAD - sum(w for _, w, _, _ in specs) - gap * (len(specs) - 1)
+        made = []
+        for title, w, action, tip in specs:
+            b = self._button(content, title, NSMakeRect(x, btn_y, w, btn_h), action, right)
+            b.setToolTip_(tip)
+            made.append(b)
+            x += w + gap
+        self._skipb_btn, self._skipf_btn, self._stop_btn, self._play_btn, self._read_btn = made
+
+    def _button(self, container, title, frame, action, mask=0):
         b = NSButton.alloc().initWithFrame_(frame)
         b.setTitle_(title)
         b.setBezelStyle_(_NSRoundedBezelStyle)
         b.setTarget_(self)
         b.setAction_(action)
+        b.setAutoresizingMask_(mask)
         container.addSubview_(b)
         return b
 
-    def _popup(self, container, frame, action):
+    def _popup(self, container, frame, action, mask=0):
         p = NSPopUpButton.alloc().initWithFrame_(frame)
         p.setTarget_(self)
         p.setAction_(action)
+        p.setAutoresizingMask_(mask)
         container.addSubview_(p)
         return p
 
-    def _label(self, container, frame):
+    def _label(self, container, frame, mask=0, size=12.0):
         l = NSTextField.alloc().initWithFrame_(frame)
         l.setEditable_(False)
         l.setBezeled_(False)
         l.setDrawsBackground_(False)
         l.setSelectable_(False)
-        l.setFont_(NSFont.systemFontOfSize_(12.0))
+        l.setFont_(NSFont.systemFontOfSize_(size))
         l.setTextColor_(NSColor.secondaryLabelColor())
+        l.setAutoresizingMask_(mask)
         container.addSubview_(l)
         return l
 
