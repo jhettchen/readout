@@ -7,6 +7,7 @@ Speed; a transport bar along the bottom holds Read / Play-Pause / Stop / Skip.
 
 from __future__ import annotations
 
+import logging
 import threading
 from pathlib import Path
 
@@ -30,6 +31,21 @@ from Foundation import NSMakeRect, NSObject
 from . import config
 from .engine import ENGINE_LABELS
 from .sources import SourceError, from_file, from_url
+
+log = logging.getLogger(__name__)
+
+
+def _display_name(path) -> str:
+    """Best-effort filename for an error message. Never raises.
+
+    Error handlers call this, so it must not throw for a path that isn't a
+    string — that would re-break the very thread it is reporting about.
+    """
+    try:
+        return Path(path).name or str(path)
+    except Exception:  # noqa: BLE001
+        return repr(path)
+
 
 # AppKit constants (stable integer values, avoids import-name churn).
 _STYLE_MASK = 1 | 2 | 4 | 8  # titled | closable | miniaturizable | resizable
@@ -268,9 +284,17 @@ class ReaderWindow:
     def _load_file_bg(self, path: str) -> None:
         try:
             doc = from_file(path)
-            self._apply_async(lambda: self._apply_document(doc))
         except SourceError as e:
-            self._apply_async(lambda: self._set_status(f"Error: {e}"))
+            self._fail(str(e))
+        except Exception as e:  # noqa: BLE001 - this runs on a worker thread
+            # Anything uncaught here would kill the thread silently and leave
+            # the status line stuck on "Loading…" forever. Build the message
+            # with _display_name, which cannot raise: a handler that throws
+            # would put us right back in that state.
+            log.exception("Unexpected error loading file: %r", path)
+            self._fail(f"Could not read {_display_name(path)}: {e}")
+        else:
+            self._apply_async(lambda: self._apply_document(doc))
 
     def _load_url(self, url: str) -> None:
         self._set_status("Loading article…")
@@ -279,12 +303,26 @@ class ReaderWindow:
     def _load_url_bg(self, url: str) -> None:
         try:
             doc = from_url(url)
-            self._apply_async(lambda: self._apply_document(doc))
         except SourceError as e:
-            self._apply_async(lambda: self._set_status(f"Error: {e}"))
+            self._fail(str(e))
+        except Exception as e:  # noqa: BLE001 - this runs on a worker thread
+            log.exception("Unexpected error loading URL: %s", url)
+            self._fail(f"Could not load that URL: {e}")
+        else:
+            self._apply_async(lambda: self._apply_document(doc))
 
     def _apply_async(self, fn) -> None:
         self.app.commands.put(("window_apply", fn))
+
+    def _fail(self, message: str) -> None:
+        """Show a load error in the status line, from any thread.
+
+        The message is bound to a local before the lambda is built: Python
+        unbinds an ``except ... as e`` variable when the handler exits, so a
+        closure over ``e`` would raise NameError by the time the main thread
+        runs it.
+        """
+        self._apply_async(lambda: self._set_status(f"Error: {message}"))
 
     def _apply_document(self, doc) -> None:
         self._text.setString_(doc.text)
