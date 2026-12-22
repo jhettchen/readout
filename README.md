@@ -38,6 +38,28 @@ Scanned PDFs and copy-protected books can't be read.
 | **macOS `say`** | On your Mac | Built in, nothing to download. |
 | **Edge TTS** | Microsoft's servers | Needs the internet. |
 
+## Building it
+
+There is no download, so you build the app yourself. You need a Mac with Apple
+silicon and macOS 14 or later, plus:
+
+- Apple's command line tools: `xcode-select --install`
+- [uv](https://docs.astral.sh/uv/), which fetches Python for you
+- [Rust](https://rustup.rs)
+- Tauri's build tool: `cargo install tauri-cli --version "^2" --locked`
+
+Then:
+
+```bash
+git clone https://github.com/jhettchen/readout.git
+cd readout
+tools/build_release.sh --install
+```
+
+The first build takes a while. When it finishes, Readout is in the
+Applications folder inside your home folder. There is more detail in the
+[full README](docs/README-full.md).
+
 ## Roadmap
 
 - Search within a document
