@@ -22,22 +22,9 @@ be spoken.
 
 ## Design
 
-The look comes from Apple's early computers, the Lisa and the first Macs:
-black lines on white, a striped title bar, hard shadows, and a talking page for
-an icon. As on the 1984 Mac, shape means something. Rounded buttons do things;
-square menus and tabs choose or switch between them. The typefaces are Apple's
-own: Geneva for the controls, Monaco for the numbers and New York for reading.
-
-Where the period look and readability disagree, readability wins. Text is
-smooth, small print is a real grey, and the reading page has generous type and
-margins.
-
-The reading side takes after Speechify: open a document, press play, and follow
-along as each sentence is marked.
-
-The colour schemes have their own sources. Platinum is Mac OS 8, Green screen
-and Amber are old terminals, and Game Boy is the handheld. Sepia is warm paper,
-Forest floor is damp earth and moss, and Pastel pink is just pink.
+The look is inspired by the Apple Lisa and the first Macs, and the reading
+experience by Speechify. Where the period look and readability disagree,
+readability wins.
 
 ## Supported formats
 
