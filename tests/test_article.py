@@ -103,3 +103,47 @@ class TestFromXml:
                           "sentence_count"}
         assert d["sentence_count"] == len(self._article().sentences)
         assert isinstance(d["blocks"][0]["spans"], list)
+
+
+class TestWebTextCleanup:
+    def _blocks(self, html):
+        xml = trafilatura.extract(html, output_format="xml", include_formatting=True)
+        return from_trafilatura_xml(xml, source="http://example.com").blocks
+
+    def test_inline_links_do_not_gain_spaces(self):
+        """Joining itertext with a space turns "<a>x</a>," into "x ,"."""
+        html = ("<html><body><article><p>A computer system is called a "
+                "<a href='/s'>speech synthesizer</a>, and it can be built in "
+                "software or in hardware products of several kinds.</p>"
+                "</article></body></html>")
+        text = " ".join(b.text for b in self._blocks(html))
+        assert "synthesizer," in text
+        assert "synthesizer ," not in text
+
+    def test_citation_markers_are_stripped(self):
+        html = ("<html><body><article><p>Speech synthesis is the artificial "
+                "production of human speech by a computer.[1] The reverse "
+                "process is speech recognition.[12]</p></article></body></html>")
+        text = " ".join(b.text for b in self._blocks(html))
+        assert "[1]" not in text and "[12]" not in text
+        assert "computer. The reverse" in text
+
+    def test_citation_needed_is_stripped(self):
+        html = ("<html><body><article><p>Systems differ in the size of the "
+                "stored speech units that they keep on hand.[citation needed] "
+                "For specific usage domains, whole words are stored.</p>"
+                "</article></body></html>")
+        text = " ".join(b.text for b in self._blocks(html))
+        assert "citation needed" not in text
+
+    def test_stripping_does_not_leave_a_space_before_punctuation(self):
+        html = ("<html><body><article><p>The system converts normal language "
+                "text into audible speech[3], and it does so reliably in a "
+                "wide range of real deployments.</p></article></body></html>")
+        text = " ".join(b.text for b in self._blocks(html))
+        assert "speech," in text and "speech ," not in text
+
+    def test_pasted_text_keeps_its_brackets(self):
+        """Only fetched articles are cleaned; [1] may be meant in pasted text."""
+        a = from_text("See footnote [1] for the derivation.", "x", "text")
+        assert "[1]" in a.blocks[0].text

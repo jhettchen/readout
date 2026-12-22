@@ -4,49 +4,106 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Readout</title>
-  <style>
-    :root { color-scheme: light dark; font-family: -apple-system, system-ui, sans-serif; }
-    body { margin: 0; display: grid; place-items: center; height: 100vh; }
-    main { text-align: center; opacity: .75; }
-    code { font-size: .85em; }
-  </style>
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <main>
-    <h1>Readout</h1>
-    <p id="status">Connecting to the speech backend…</p>
-    <p><code id="detail"></code></p>
-  </main>
-  <script type="module">
-    // Phase 2 placeholder: prove the shell can reach the sidecar. The real
-    // interface arrives in phase 3.
-    const status = document.getElementById("status");
-    const detail = document.getElementById("detail");
-    try {
-      if (!window.__TAURI__) throw new Error("Tauri API not injected");
-      const { invoke } = window.__TAURI__.core;
-      // The plugin's fetch runs the request in Rust. WKWebView's App
-      // Transport Security refuses plain HTTP even to loopback, and the
-      // alternative -- an ATS exception in Info.plist -- loosens the whole
-      // app's network policy to fix one local call.
-      const { fetch } = window.__TAURI__.http;
-      const info = await invoke("sidecar_info");
-      const r = await fetch(`http://127.0.0.1:${info.port}/engines`, {
-        headers: { Authorization: `Bearer ${info.token}` },
-      });
-      const body = await r.json();
-      const hk = await invoke("hotkey_status");
-      status.textContent = "Speech backend connected.";
-      detail.textContent =
-        body.engines.map((e) => e.label).join(" · ") +
-        ` — hotkey ${hk.accelerator}: ${hk.registered ? "registered" : "NOT registered"}`;
-    } catch (e) {
-      status.textContent = "Could not reach the speech backend.";
-      detail.textContent = String(e);
-    }
-    window.__TAURI__.event.listen("readout://hotkey", () => {
-      status.textContent = "Hotkey fired at " + new Date().toLocaleTimeString();
-    });
-  </script>
+  <!-- The window is frameless; this strip clears the traffic lights and
+       gives the top edge a drag handle. -->
+  <div id="titlebar" data-tauri-drag-region>
+    <span id="doc-title" data-tauri-drag-region></span>
+    <span class="spacer" data-tauri-drag-region></span>
+    <button class="icon" id="btn-new" title="New document" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 5v14M5 12h14" />
+      </svg>
+    </button>
+    <button class="icon" id="btn-theme" title="Light or dark">
+      <svg id="icon-theme" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+      </svg>
+    </button>
+  </div>
+
+  <div id="scroll">
+    <!-- Start screen: paste box and URL field. -->
+    <section id="start" class="wrap">
+      <div>
+        <h1>Read anything aloud</h1>
+        <p class="sub">Paste text, open a document, or fetch an article.</p>
+      </div>
+
+      <div class="field">
+        <textarea id="paste" placeholder="Paste or type text here…" spellcheck="false"></textarea>
+        <div class="field-foot">
+          <button class="icon" id="btn-clip" title="Paste from clipboard">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                 stroke-linecap="round" stroke-linejoin="round">
+              <rect x="8" y="3" width="8" height="4" rx="1" />
+              <path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2" />
+            </svg>
+          </button>
+          <span class="hint" id="paste-hint"></span>
+          <span class="spacer"></span>
+          <button class="primary" id="btn-read" disabled>Read</button>
+        </div>
+      </div>
+
+      <div class="or">or</div>
+
+      <div class="field">
+        <div class="url-row">
+          <input id="url" type="url" placeholder="Paste a link to an article…"
+                 spellcheck="false" autocomplete="off" />
+          <button class="primary" id="btn-fetch" disabled>Fetch</button>
+        </div>
+      </div>
+
+      <div class="or">or</div>
+
+      <div class="field">
+        <div class="url-row">
+          <span class="hint" style="flex:1">
+            Drop a PDF, EPUB, DOCX, HTML or text file anywhere
+          </span>
+          <button id="btn-open">Choose a file…</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Rendered document. -->
+    <article id="article" class="wrap"></article>
+  </div>
+
+  <!-- Fixed player bar. Phase 4 gives these controls their audio. -->
+  <footer id="player">
+    <div id="progress"><div class="fill"></div></div>
+
+    <div class="transport">
+      <button class="icon" id="btn-back" title="Previous sentence" disabled>
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 5v14l-10-7zM6 5h2v14H6z"/></svg>
+      </button>
+      <button id="play" title="Play" disabled>
+        <svg id="icon-play" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>
+      </button>
+      <button class="icon" id="btn-fwd" title="Next sentence" disabled>
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5v14l10-7zM16 5h2v14h-2z"/></svg>
+      </button>
+    </div>
+
+    <div class="now" id="now"></div>
+
+    <div class="selects">
+      <select id="engine" title="Voice engine"></select>
+      <select id="voice" title="Voice"></select>
+      <select id="speed" title="Speed"></select>
+    </div>
+  </footer>
+
+  <div id="status"></div>
+  <div id="drop"><div class="box">Drop a document to read it</div></div>
+
+  <script type="module" src="app.js"></script>
 </body>
 </html>

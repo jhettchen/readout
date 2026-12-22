@@ -1,0 +1,453 @@
+/* Readout — reading surface and player chrome.
+ *
+ * Two ideas drive the layout. Reading type is serif at a generous size and
+ * measure, because that is what long-form reading wants; chrome is system
+ * sans, so controls never compete with prose. And the colours are defined
+ * once as custom properties, then overridden wholesale for dark — the old
+ * AppKit window shipped unreadable text twice because colours were set
+ * piecemeal at a dozen call sites.
+ */
+
+:root {
+  --bg: #faf9f7;
+  --surface: #ffffff;
+  --surface-2: #f2f0ec;
+  --text: #1b1a18;
+  --text-muted: #6d6a64;
+  --border: #e4e1db;
+  --accent: #5b4fd4;
+  --accent-soft: #ece9fb;
+  --accent-text: #ffffff;
+  --highlight: #fdf0c8;
+  --highlight-edge: #f2d98a;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.06);
+  --shadow-bar: 0 -1px 0 var(--border), 0 -8px 32px rgb(0 0 0 / 0.05);
+
+  --read-font: ui-serif, "New York", Iowan Old Style, Georgia, serif;
+  --ui-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --read-size: 20px;
+  --measure: 34rem;
+  --bar-h: 76px;
+  --radius: 12px;
+}
+
+:root[data-theme="dark"] {
+  --bg: #141318;
+  --surface: #1c1b21;
+  --surface-2: #26242c;
+  --text: #e9e7e3;
+  --text-muted: #9b968e;
+  --border: #302e37;
+  --accent: #8b7eea;
+  --accent-soft: #272342;
+  --accent-text: #15141a;
+  --highlight: #3c3520;
+  --highlight-edge: #5c5130;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.35);
+  --shadow-bar: 0 -1px 0 var(--border), 0 -8px 32px rgb(0 0 0 / 0.3);
+}
+
+* { box-sizing: border-box; }
+
+/* `display` on a component beats the [hidden] attribute's own rule, so a
+   hidden button would still lay out. */
+[hidden] { display: none !important; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--ui-font);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  /* Nothing in the chrome should be selectable; the article opts back in. */
+  user-select: none;
+  cursor: default;
+}
+
+/* ---- title bar -------------------------------------------------------- */
+/* The window is frameless with floating traffic lights, so this strip both
+   clears them and gives the whole top edge a drag handle. */
+#titlebar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 0 12px 0 92px;
+  z-index: 40;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+}
+
+#titlebar .spacer { flex: 1; }
+
+#doc-title {
+  font-size: 13px;
+  font-weight: 590;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 50%;
+}
+
+/* ---- buttons ---------------------------------------------------------- */
+button {
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 10px;
+  cursor: default;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background .12s ease, opacity .12s ease, transform .08s ease;
+}
+
+button:hover:not(:disabled) { background: var(--surface-2); }
+button:active:not(:disabled) { transform: scale(.97); }
+button:disabled { opacity: .38; }
+
+button.primary {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 590;
+  padding: 9px 18px;
+}
+button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, black);
+}
+
+button.icon {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--text-muted);
+}
+button.icon:hover:not(:disabled) { color: var(--text); }
+button.icon svg { width: 17px; height: 17px; }
+
+/* ---- layout ----------------------------------------------------------- */
+#scroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  padding-top: 44px;
+  scroll-behavior: smooth;
+}
+
+#scroll.has-player { padding-bottom: var(--bar-h); }
+
+.wrap {
+  max-width: var(--measure);
+  margin: 0 auto;
+  padding: 0 28px;
+}
+
+/* ---- start screen ----------------------------------------------------- */
+#start {
+  min-height: calc(100vh - 44px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 18px;
+  padding-bottom: 8vh;
+}
+
+#start h1 {
+  font-family: var(--ui-font);
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin: 0 0 2px;
+}
+
+#start .sub {
+  color: var(--text-muted);
+  font-size: 14px;
+  margin: 0 0 14px;
+}
+
+.field {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  transition: border-color .15s ease;
+}
+.field:focus-within { border-color: var(--accent); }
+
+textarea#paste {
+  display: block;
+  width: 100%;
+  min-height: 148px;
+  resize: none;
+  border: 0;
+  outline: none;
+  padding: 15px 16px;
+  font-family: var(--ui-font);
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--text);
+  background: transparent;
+  user-select: text;
+  cursor: auto;
+}
+textarea#paste::placeholder { color: var(--text-muted); }
+
+.field-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px 9px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.field-foot .spacer { flex: 1; }
+.field-foot .hint { font-size: 12px; color: var(--text-muted); }
+
+.url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 14px;
+}
+
+input#url {
+  flex: 1;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-family: var(--ui-font);
+  font-size: 15px;
+  color: var(--text);
+  padding: 10px 0;
+  user-select: text;
+  cursor: auto;
+}
+input#url::placeholder { color: var(--text-muted); }
+
+.or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: .07em;
+}
+.or::before, .or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+/* ---- article ---------------------------------------------------------- */
+#article {
+  display: none;
+  padding: 36px 0 64px;
+  user-select: text;
+  cursor: auto;
+}
+#article.visible { display: block; }
+
+#article .doc-head {
+  font-family: var(--ui-font);
+  font-size: 12px;
+  font-weight: 590;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 22px;
+}
+
+#article h1, #article h2, #article h3 {
+  font-family: var(--ui-font);
+  letter-spacing: -0.02em;
+  line-height: 1.22;
+  margin: 1.5em 0 .5em;
+}
+#article h1 { font-size: 30px; font-weight: 700; margin-top: 0; }
+#article h2 { font-size: 22px; font-weight: 650; }
+#article h3 { font-size: 18px; font-weight: 650; }
+
+#article p {
+  font-family: var(--read-font);
+  font-size: var(--read-size);
+  line-height: 1.62;
+  margin: 0 0 1.05em;
+}
+
+#article blockquote {
+  margin: 1.4em 0;
+  padding-left: 18px;
+  border-left: 3px solid var(--accent);
+  font-family: var(--read-font);
+  font-size: var(--read-size);
+  line-height: 1.6;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+#article li {
+  font-family: var(--read-font);
+  font-size: var(--read-size);
+  line-height: 1.6;
+  margin: 0 0 .5em;
+}
+#article ul { padding-left: 1.2em; margin: 0 0 1.05em; }
+
+/* Sentence spans: the unit the player highlights. Padded and rounded so the
+   active one reads as a marked phrase rather than a block of fill. */
+.s {
+  border-radius: 4px;
+  padding: 1px 0;
+  transition: background-color .18s ease;
+}
+.s.active {
+  background: var(--highlight);
+  box-shadow: 0 0 0 2px var(--highlight);
+}
+
+/* ---- player bar ------------------------------------------------------- */
+#player {
+  position: fixed;
+  inset: auto 0 0 0;
+  height: var(--bar-h);
+  display: none;
+  align-items: center;
+  gap: 14px;
+  padding: 0 18px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  box-shadow: var(--shadow-bar);
+  z-index: 30;
+}
+#player.visible { display: flex; }
+
+#progress {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 2px;
+  background: var(--border);
+}
+#progress .fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width .2s linear;
+}
+
+.transport { display: flex; align-items: center; gap: 4px; }
+
+button#play {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-text);
+  padding: 0;
+}
+button#play:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, black);
+}
+button#play svg { width: 19px; height: 19px; }
+
+.now {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.selects { display: flex; align-items: center; gap: 8px; }
+
+select {
+  font-family: var(--ui-font);
+  font-size: 12.5px;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  cursor: default;
+  max-width: 150px;
+}
+select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ---- status ----------------------------------------------------------- */
+#status {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--bar-h) + 16px);
+  transform: translateX(-50%) translateY(8px);
+  background: var(--text);
+  color: var(--bg);
+  font-size: 13px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s ease, transform .2s ease;
+  z-index: 50;
+  max-width: 70vw;
+  text-align: center;
+}
+#status.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+#status.error { background: #c0392b; color: #fff; }
+
+/* ---- drop overlay ----------------------------------------------------- */
+#drop {
+  position: fixed;
+  inset: 0;
+  display: none;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(6px);
+  z-index: 60;
+}
+#drop.visible { display: grid; }
+#drop .box {
+  border: 2px dashed var(--accent);
+  border-radius: 18px;
+  padding: 36px 54px;
+  font-size: 15px;
+  font-weight: 590;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* ---- spinner ---------------------------------------------------------- */
+.spinner {
+  width: 15px; height: 15px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin .7s linear infinite;
+  display: inline-block;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+  #scroll { scroll-behavior: auto; }
+}

@@ -192,3 +192,28 @@ class TestWavPacking:
         with wave.open(io.BytesIO(data)) as w:
             pcm = np.frombuffer(w.readframes(2), dtype="<i2")
         assert pcm.tolist() == [32767, -32767]
+
+
+class TestConfig:
+    def test_round_trips(self, server, tmp_path, monkeypatch):
+        from readout import config
+        monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "config.json")
+        monkeypatch.setattr(config, "CONFIG_DIR", tmp_path)
+        call(server, "/config", {"engine": "edge", "speed": 1.5})
+        _, body = call(server, "/config")
+        assert body["engine"] == "edge" and body["speed"] == 1.5
+
+    def test_merges_instead_of_replacing(self, server, tmp_path, monkeypatch):
+        """A client that does not know about the hotkey must not erase it."""
+        from readout import config
+        monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "config.json")
+        monkeypatch.setattr(config, "CONFIG_DIR", tmp_path)
+        call(server, "/config", {"hotkey": "<ctrl>+<alt>+r", "engine": "say"})
+        _, merged = call(server, "/config", {"engine": "edge"})
+        assert merged["hotkey"] == "<ctrl>+<alt>+r"
+        assert merged["engine"] == "edge"
+
+    def test_non_object_is_400(self, server):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call(server, "/config", ["not", "an", "object"])
+        assert e.value.code == 400

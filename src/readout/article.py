@@ -11,6 +11,7 @@ to start reading there.
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field, asdict
 from typing import Iterator
@@ -83,8 +84,13 @@ def _number(blocks: list[Block]) -> list[Block]:
     return blocks
 
 
-def _make_block(kind: str, text: str, level: int = 0) -> Block | None:
+def _make_block(kind: str, text: str, level: int = 0, clean: bool = False) -> Block | None:
+    if clean:
+        text = _REF_MARKER.sub("", text)
     text = " ".join(text.split())
+    # Stripping a marker can leave a space before punctuation.
+    if clean:
+        text = re.sub(r"\s+([,.;:!?])", r"\1", text)
     if not text:
         return None
     spans = [Span(0, s.text, s.start, s.end) for s in split_sentences(text)]
@@ -111,9 +117,21 @@ def from_text(text: str, source: str, kind: str, title: str = "") -> Article:
 
 _XML_HEADS = {"head": HEADING, "p": PARAGRAPH, "quote": QUOTE, "item": LIST_ITEM}
 
+# Reference markers a reader's eye skips but a voice would read out: "[1]",
+# "[12]", "[citation needed]". Stripped from fetched articles only -- in
+# pasted text a bracketed number may well be meant.
+_REF_MARKER = re.compile(r"\[\s*(?:\d{1,3}|citation needed|note \d+)\s*\]",
+                         re.IGNORECASE)
+
 
 def _all_text(el: ET.Element) -> str:
-    return " ".join(t for t in el.itertext() if t)
+    """Concatenate an element's text without inserting anything.
+
+    Joining itertext with a space puts one around every inline element, so
+    "<a>speech synthesizer</a>," comes out as "speech synthesizer ,". The
+    source's own whitespace is already in the text nodes.
+    """
+    return "".join(t for t in el.itertext() if t)
 
 
 def from_trafilatura_xml(xml: str, source: str, title: str = "") -> Article:
@@ -138,7 +156,7 @@ def from_trafilatura_xml(xml: str, source: str, title: str = "") -> Article:
         if kind is HEADING:
             rend = (el.get("rend") or "h2").lstrip("h")
             level = int(rend) if rend.isdigit() else 2
-        b = _make_block(kind, _all_text(el), level)
+        b = _make_block(kind, _all_text(el), level, clean=True)
         if b:
             blocks.append(b)
 

@@ -30,6 +30,24 @@ struct AppState {
     sidecar: Arc<Sidecar>,
 }
 
+/// Paint the native window background to match the theme.
+///
+/// `titleBarStyle: Transparent` leaves a real title bar whose colour comes
+/// from the window, not from CSS, so in light mode it stayed dark. The
+/// frontend passes the colour it actually computed from --bg, which keeps
+/// the stylesheet the single source of truth.
+#[tauri::command]
+fn set_window_background(
+    window: tauri::WebviewWindow,
+    r: u8,
+    g: u8,
+    b: u8,
+) -> Result<(), String> {
+    window
+        .set_background_color(Some(tauri::window::Color(r, g, b, 255)))
+        .map_err(|e| e.to_string())
+}
+
 /// Whether the global hotkey actually bound. Another app can hold ⌃⌥R, and a
 /// hotkey that silently never fires is the exact failure this app already had
 /// once; the UI surfaces this rather than leaving the user guessing.
@@ -150,7 +168,7 @@ pub fn run() {
                 let _ = window.hide();
             }
         })
-        .invoke_handler(tauri::generate_handler![sidecar_info, hotkey_status])
+        .invoke_handler(tauri::generate_handler![sidecar_info, hotkey_status, set_window_background])
         .build(tauri::generate_context!())
         .expect("error while building Readout")
         .run(|app, event| {

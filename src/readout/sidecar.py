@@ -183,8 +183,14 @@ class Handler(BaseHTTPRequestHandler):
             if route.path == "/synthesize":
                 return self._synthesize(body)
             if route.path == "/config":
-                config.save_config(body)
-                return self._json(200, {"saved": True})
+                if not isinstance(body, dict):
+                    raise ValueError("Config must be an object")
+                # Merge, never replace: the file also holds keys this client
+                # knows nothing about (the hotkey, for one), and a blind
+                # overwrite would quietly drop them.
+                merged = {**config.load_config(), **body}
+                config.save_config(merged)
+                return self._json(200, merged)
         except SourceError as e:
             return self._error(400, str(e))
         except ValueError as e:
