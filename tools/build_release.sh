@@ -49,6 +49,9 @@ echo "==> Building the app"
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo"$'\x1f'"--remap-path-prefix=$ROOT=/readout"
 ( cd src-tauri && cargo tauri build --target "$TARGET" --bundles app )
 
+# Drop the debugging symbols, which are large and name local paths too.
+/usr/bin/strip -S -x "$APP/Contents/MacOS/readout"
+
 if grep -rlaF "$HOME" "$APP"; then
   echo "==> Stopping: the files above contain the path of your home folder" >&2
   exit 1

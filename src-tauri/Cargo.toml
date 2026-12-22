@@ -28,4 +28,10 @@ log = "0.4"
 codegen-units = 1
 lto = true
 opt-level = "s"
-strip = true
+# Rust's own strip tool can leave a file misaligned, and macOS then refuses to
+# load it: the compiler's plug-ins as well as the app. tools/build_release.sh
+# strips the app with Apple's instead.
+strip = false
+
+[profile.release.build-override]
+strip = false
