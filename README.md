@@ -1,5 +1,7 @@
 # Readout
 
+![A book open in Readout, with the sentence being read highlighted](docs/screenshots/book.png)
+
 A desktop app for macOS that opens PDFs, EPUBs, Word documents and web
 articles, and reads them aloud. Documents keep their own look: PDFs show their
 real pages, and books keep their chapters, pictures and formatting. Each
@@ -12,6 +14,12 @@ inspired by the first Macs, and the reading experience by Speechify.
 
 Speech comes from one of three engines: a local neural one, macOS's own
 voices, or Microsoft Edge's cloud voices. The first two work offline.
+
+| Library | PDF view |
+| --- | --- |
+| ![The library, with four books on the shelf](docs/screenshots/library.png) | ![A PDF shown as its real pages](docs/screenshots/pdf.png) |
+
+![The same page in all nine colour schemes](docs/screenshots/schemes.png)
 
 ## How it works
 
