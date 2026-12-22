@@ -73,6 +73,7 @@ if [[ "${1:-}" == "--install" ]]; then
   done
   pkill -f "Applications/Readout.app/Contents/MacOS" 2>/dev/null || true
   sleep 1
+  mkdir -p ~/Applications  # not every Mac has one
   rm -rf ~/Applications/Readout.app
   cp -R "$APP" ~/Applications/
   /System/Library/Frameworks/CoreServices.framework/Frameworks/\
