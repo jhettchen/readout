@@ -23,7 +23,7 @@ be spoken.
 ## Design
 
 The look is inspired by the first Macs, and the reading experience by
-Speechify. Where the period look and readability disagree, readability wins.
+Speechify. Where the aesthetics and readability disagree, readability wins.
 
 ## Supported formats
 
