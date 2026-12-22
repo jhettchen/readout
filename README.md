@@ -7,7 +7,8 @@ sentence is highlighted as it is spoken, and clicking any sentence starts
 reading from there.
 
 There is a library that reopens everything where you stopped, bookmarks, a
-sidebar for finding your way around, and nine colour schemes.
+sidebar for finding your way around, and nine colour schemes. The look is
+inspired by the first Macs, and the reading experience by Speechify.
 
 Speech comes from one of three engines: a local neural one, macOS's own
 voices, or Microsoft Edge's cloud voices. The first two work offline.
@@ -19,11 +20,6 @@ WebView, with the interface in plain HTML, CSS and JavaScript. Python runs
 alongside it to open documents and produce the speech. Your documents stay on
 your Mac unless you choose the Edge voices, which send the text to Microsoft to
 be spoken.
-
-## Design
-
-The look is inspired by the first Macs, and the reading experience by
-Speechify.
 
 ## Supported formats
 

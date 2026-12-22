@@ -7,7 +7,8 @@ sentence is highlighted as it is spoken, and clicking any sentence starts
 reading from there.
 
 There is a library that reopens everything where you stopped, bookmarks, a
-sidebar for finding your way around, and nine colour schemes.
+sidebar for finding your way around, and nine colour schemes. The look is
+inspired by the first Macs, and the reading experience by Speechify.
 
 Speech comes from one of three engines: a local neural one, macOS's own
 voices, or Microsoft Edge's cloud voices. The first two work offline.
@@ -122,11 +123,6 @@ Nine schemes, from the menu at the top right: Black & white, Reverse,
 Platinum, Sepia, Forest floor, Pastel pink, Green screen, Amber and Game Boy.
 Until one is chosen, it follows the system between the first two. PDF pages
 keep their own colours in all of them.
-
-## Design
-
-The look is inspired by the first Macs, and the reading experience by
-Speechify.
 
 ## Supported formats
 
