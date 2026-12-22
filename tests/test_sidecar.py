@@ -1,0 +1,194 @@
+"""The sidecar HTTP API: routing, auth, and the synth contract.
+
+No real TTS here — a stub engine stands in, so the suite stays offline and
+fast. Engine behaviour itself is covered by the engine's own code paths.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+import wave
+import io
+
+import numpy as np
+import pytest
+
+from readout.sidecar import Sidecar, _wav_bytes
+
+
+class StubEngine:
+    """Yields a constant tone, so duration is predictable."""
+
+    sample_rate = 24000
+
+    def __init__(self, seconds: float = 0.5):
+        self.seconds = seconds
+        self.calls: list[tuple] = []
+
+    def list_voices(self):
+        return ["stub-voice-a", "stub-voice-b"]
+
+    async def stream(self, text, voice, speed, lang="en-us", cancel_event=None):
+        self.calls.append((text, voice, speed))
+        n = int(self.sample_rate * self.seconds)
+        yield np.full(n, 0.25, dtype=np.float32), self.sample_rate
+
+
+@pytest.fixture
+def server():
+    srv = Sidecar(port=0)
+    stub = StubEngine()
+    srv.engines._engines["edge"] = stub
+    srv.engines._engines["kokoro"] = stub
+    srv.stub = stub
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+def call(srv, path, payload=None, token="use-real", method=None, raw=False):
+    url = f"http://127.0.0.1:{srv.port}{path}"
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(url, data=data, method=method or ("POST" if data else "GET"))
+    if token is not None:
+        req.add_header("Authorization", f"Bearer {srv.token if token == 'use-real' else token}")
+    if data:
+        req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=15) as r:
+        body = r.read()
+        return r, body if raw else json.loads(body)
+
+
+class TestAuth:
+    def test_health_needs_no_token(self, server):
+        r, body = call(server, "/health", token=None)
+        assert r.status == 200 and body["ok"] is True
+
+    def test_other_routes_require_a_token(self, server):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call(server, "/engines", token=None)
+        assert e.value.code == 401
+
+    def test_wrong_token_is_rejected(self, server):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call(server, "/engines", token="not-the-token")
+        assert e.value.code == 401
+
+    def test_token_is_long_enough_to_resist_guessing(self, server):
+        assert len(server.token) >= 32
+
+    def test_bound_to_loopback_only(self, server):
+        assert server.socket.getsockname()[0] == "127.0.0.1"
+
+
+class TestRoutes:
+    def test_engines_lists_all_three(self, server):
+        _, body = call(server, "/engines")
+        assert {e["id"] for e in body["engines"]} == {"kokoro", "say", "edge"}
+        assert body["speeds"]
+
+    def test_voices_for_an_engine(self, server):
+        _, body = call(server, "/voices?engine=edge")
+        assert body["voices"] == ["stub-voice-a", "stub-voice-b"]
+
+    def test_unknown_route_is_404(self, server):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call(server, "/nope")
+        assert e.value.code == 404
+
+    def test_unknown_engine_is_400(self, server):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call(server, "/voices?engine=nonsense")
+        assert e.value.code == 400
+
+
+class TestDocument:
+    def test_from_pasted_text(self, server):
+        _, body = call(server, "/document", {"text": "One here. Two here."})
+        assert body["sentence_count"] == 2
+        assert body["blocks"][0]["spans"][0]["text"] == "One here."
+
+    def test_from_a_file(self, server, tmp_path):
+        p = tmp_path / "note.txt"
+        p.write_text("Alpha one.\n\nBeta two.", encoding="utf-8")
+        _, body = call(server, "/document", {"path": str(p)})
+        assert len(body["blocks"]) == 2
+        assert body["title"] == "note"
+
+    def test_missing_file_is_400_not_500(self, server, tmp_path):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call(server, "/document", {"path": str(tmp_path / "nope.txt")})
+        assert e.value.code == 400
+
+    def test_no_source_is_400(self, server):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call(server, "/document", {})
+        assert e.value.code == 400
+
+    def test_sentence_indices_are_contiguous(self, server):
+        # Real words, not "A. B." — single letters are read as initials, which
+        # is correct behaviour and would make this a two-sentence document.
+        _, body = call(server, "/document",
+                       {"text": "One here. Two here.\n\nThree here. Four here."})
+        idx = [s["index"] for b in body["blocks"] for s in b["spans"]]
+        assert idx == [0, 1, 2, 3]
+
+
+class TestSynthesize:
+    def test_returns_playable_wav(self, server):
+        r, body = call(server, "/synthesize",
+                       {"text": "Hello there.", "engine": "edge", "voice": "v"},
+                       raw=True)
+        assert r.headers["Content-Type"] == "audio/wav"
+        with wave.open(io.BytesIO(body)) as w:
+            assert w.getnchannels() == 1
+            assert w.getsampwidth() == 2
+            assert w.getframerate() == 24000
+            assert w.getnframes() == 12000  # 0.5s at 24kHz
+
+    def test_reports_duration_for_highlight_timing(self, server):
+        r, _ = call(server, "/synthesize",
+                    {"text": "Hello.", "engine": "edge", "voice": "v"}, raw=True)
+        assert float(r.headers["X-Readout-Duration"]) == pytest.approx(0.5, abs=0.01)
+
+    def test_echoes_the_sentence_index(self, server):
+        r, _ = call(server, "/synthesize",
+                    {"text": "Hi.", "engine": "edge", "voice": "v", "index": 7},
+                    raw=True)
+        assert r.headers["X-Readout-Index"] == "7"
+
+    def test_passes_voice_and_speed_through(self, server):
+        call(server, "/synthesize",
+             {"text": "Hi.", "engine": "edge", "voice": "picked", "speed": 1.5},
+             raw=True)
+        assert server.stub.calls[-1] == ("Hi.", "picked", 1.5)
+
+    def test_empty_text_is_400(self, server):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call(server, "/synthesize", {"text": "   ", "engine": "edge"})
+        assert e.value.code == 400
+
+    def test_bad_speed_is_400(self, server):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call(server, "/synthesize",
+                 {"text": "Hi.", "engine": "edge", "speed": "fast"})
+        assert e.value.code == 400
+
+
+class TestWavPacking:
+    def test_silence_round_trips(self):
+        data = _wav_bytes(np.zeros(100, dtype=np.float32), 24000)
+        with wave.open(io.BytesIO(data)) as w:
+            assert w.getnframes() == 100
+
+    def test_out_of_range_samples_are_clipped_not_wrapped(self):
+        """Without clipping, a hot sample wraps to full-scale noise."""
+        data = _wav_bytes(np.array([2.0, -2.0], dtype=np.float32), 24000)
+        with wave.open(io.BytesIO(data)) as w:
+            pcm = np.frombuffer(w.readframes(2), dtype="<i2")
+        assert pcm.tolist() == [32767, -32767]

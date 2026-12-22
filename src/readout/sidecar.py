@@ -1,0 +1,276 @@
+"""The sidecar HTTP API that the Tauri app talks to.
+
+Deliberately built on http.server rather than FastAPI/uvicorn. This process
+gets frozen with PyInstaller, and every dependency is another thing to fight
+in that step; the traffic is one local client issuing a handful of requests,
+which a threading stdlib server handles without strain.
+
+Security model: bind 127.0.0.1 on an ephemeral port and require a bearer
+token. Any process on the machine can reach a loopback port, so the token is
+what stops another local program from driving your speakers or using the API
+to fetch URLs. Port and token are printed to stdout as one JSON line at
+startup, which is how the Rust side learns them; they are never written to
+disk or passed as arguments, where other processes could read them.
+
+    {"ready": true, "port": 51234, "token": "..."}
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import io
+import json
+import logging
+import secrets
+import socket
+import sys
+import threading
+import wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+import numpy as np
+
+from . import config
+from .article import Article, from_document, from_text, from_trafilatura_xml
+from .engine import ENGINE_LABELS, ENGINE_REGISTRY, SAMPLE_RATE
+from .log import setup_logging
+from .sources import SourceError, from_file, from_url
+from .web_structured import structured_from_html_file, structured_from_url
+
+log = logging.getLogger(__name__)
+
+_MAX_BODY = 8 * 1024 * 1024  # a pasted document, not a file upload
+
+
+class EngineCache:
+    """Builds engines on demand and keeps them, so Kokoro loads once."""
+
+    def __init__(self) -> None:
+        self._engines: dict[str, object] = {}
+        self._lock = threading.Lock()
+
+    def get(self, engine_id: str):
+        if engine_id not in ENGINE_REGISTRY:
+            raise ValueError(f"Unknown engine: {engine_id}")
+        with self._lock:
+            if engine_id not in self._engines:
+                log.info("Building engine %s", engine_id)
+                self._engines[engine_id] = self._build(engine_id)
+            return self._engines[engine_id]
+
+    def _build(self, engine_id: str):
+        cls = ENGINE_REGISTRY[engine_id]
+        if engine_id == "kokoro":
+            model = config.find_model("kokoro-v1.0.onnx")
+            voices = config.find_model("voices-v1.0.bin")
+            if model is None or voices is None:
+                raise SourceError(
+                    "Kokoro model files are not installed yet."
+                )
+            return cls(str(model), str(voices))
+        return cls()
+
+    def voices(self, engine_id: str) -> list[str]:
+        return list(self.get(engine_id).list_voices())
+
+
+def _wav_bytes(samples: np.ndarray, sample_rate: int) -> bytes:
+    """Pack float32 mono samples as a 16-bit WAV the WebView can play."""
+    clipped = np.clip(np.asarray(samples, dtype=np.float32), -1.0, 1.0)
+    pcm = (clipped * 32767.0).astype("<i2")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sample_rate)
+        w.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+def _synthesize(engine, text: str, voice: str, speed: float) -> tuple[bytes, float]:
+    """Render one sentence; return (wav bytes, duration in seconds)."""
+    async def run() -> np.ndarray:
+        parts: list[np.ndarray] = []
+        gen = engine.stream(text, voice, speed)
+        try:
+            async for chunk, _sr in gen:
+                parts.append(np.asarray(chunk, dtype=np.float32).reshape(-1))
+        finally:
+            await gen.aclose()
+        return np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
+
+    samples = asyncio.run(run())
+    rate = getattr(engine, "sample_rate", SAMPLE_RATE)
+    return _wav_bytes(samples, rate), (samples.size / float(rate))
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Readout/1.0"
+    protocol_version = "HTTP/1.1"
+
+    # -- plumbing ------------------------------------------------------
+    def log_message(self, fmt, *args):  # quieter than the default stderr spam
+        log.debug("%s - %s", self.address_string(), fmt % args)
+
+    def _authorized(self) -> bool:
+        header = self.headers.get("Authorization", "")
+        prefix = "Bearer "
+        if not header.startswith(prefix):
+            return False
+        # Constant-time: a timing oracle on a loopback port is still an oracle.
+        return hmac.compare_digest(header[len(prefix):], self.server.token)
+
+    def _send(self, code: int, body: bytes, content_type: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, code: int, payload: dict) -> None:
+        self._send(code, json.dumps(payload).encode("utf-8"), "application/json")
+
+    def _error(self, code: int, message: str) -> None:
+        log.info("%s -> %d %s", self.path, code, message)
+        self._json(code, {"error": message})
+
+    def _body(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            return {}
+        if length > _MAX_BODY:
+            raise ValueError("Request body too large")
+        return json.loads(self.rfile.read(length).decode("utf-8"))
+
+    # -- routes --------------------------------------------------------
+    def do_GET(self) -> None:
+        route = urlparse(self.path)
+        if route.path == "/health":
+            # Unauthenticated on purpose: it reveals nothing and lets the
+            # Rust side wait for readiness without holding the token yet.
+            return self._json(200, {"ok": True, "version": config.get_version()})
+        if not self._authorized():
+            return self._error(401, "Unauthorized")
+        try:
+            if route.path == "/engines":
+                return self._json(200, {"engines": [
+                    {"id": eid, "label": label} for eid, label in ENGINE_LABELS.items()
+                ], "speeds": config.SPEEDS, "default_voices": config.DEFAULT_VOICES})
+            if route.path == "/voices":
+                eid = (parse_qs(route.query).get("engine") or [""])[0]
+                return self._json(200, {"engine": eid,
+                                        "voices": self.server.engines.voices(eid)})
+            if route.path == "/config":
+                return self._json(200, config.load_config())
+        except (SourceError, ValueError) as e:
+            return self._error(400, str(e))
+        except Exception as e:  # noqa: BLE001
+            log.exception("GET %s failed", route.path)
+            return self._error(500, str(e))
+        return self._error(404, "Not found")
+
+    def do_POST(self) -> None:
+        route = urlparse(self.path)
+        if not self._authorized():
+            return self._error(401, "Unauthorized")
+        try:
+            body = self._body()
+            if route.path == "/document":
+                return self._json(200, self._document(body).to_dict())
+            if route.path == "/synthesize":
+                return self._synthesize(body)
+            if route.path == "/config":
+                config.save_config(body)
+                return self._json(200, {"saved": True})
+        except SourceError as e:
+            return self._error(400, str(e))
+        except ValueError as e:
+            return self._error(400, str(e))
+        except Exception as e:  # noqa: BLE001
+            log.exception("POST %s failed", route.path)
+            return self._error(500, str(e))
+        return self._error(404, "Not found")
+
+    # -- handlers ------------------------------------------------------
+    def _document(self, body: dict) -> Article:
+        """Turn text, a file path, or a URL into a structured article."""
+        if body.get("url"):
+            xml, title = structured_from_url(str(body["url"]))
+            return from_trafilatura_xml(xml, source=str(body["url"]), title=title)
+        if body.get("path"):
+            path = str(body["path"])
+            if path.lower().endswith((".html", ".htm")):
+                xml, title = structured_from_html_file(path)
+                return from_trafilatura_xml(xml, source=path, title=title)
+            return from_document(from_file(path))
+        if body.get("text"):
+            return from_text(str(body["text"]), source="Pasted text", kind="text")
+        raise ValueError("Provide one of: text, path, url")
+
+    def _synthesize(self, body: dict) -> None:
+        text = str(body.get("text") or "").strip()
+        if not text:
+            raise ValueError("Nothing to synthesize")
+        engine_id = str(body.get("engine") or config.DEFAULT_ENGINE)
+        voice = str(body.get("voice") or config.DEFAULT_VOICES.get(engine_id, ""))
+        try:
+            speed = float(body.get("speed", config.DEFAULT_SPEED))
+        except (TypeError, ValueError):
+            raise ValueError("speed must be a number") from None
+
+        engine = self.server.engines.get(engine_id)
+        wav, seconds = _synthesize(engine, text, voice, speed)
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/wav")
+        self.send_header("Content-Length", str(len(wav)))
+        self.send_header("X-Readout-Duration", f"{seconds:.6f}")
+        self.send_header("X-Readout-Index", str(body.get("index", "")))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(wav)
+
+
+class Sidecar(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False
+
+    def __init__(self, host: str = "127.0.0.1", port: int = 0, token: str | None = None):
+        super().__init__((host, port), Handler)
+        self.token = token or secrets.token_urlsafe(32)
+        self.engines = EngineCache()
+
+    @property
+    def port(self) -> int:
+        return self.socket.getsockname()[1]
+
+
+def serve(port: int = 0) -> None:
+    setup_logging()
+    server = Sidecar(port=port)
+    # One JSON line on stdout is the handshake with the Rust side.
+    print(json.dumps({"ready": True, "port": server.port, "token": server.token}),
+          flush=True)
+    log.info("Sidecar listening on 127.0.0.1:%d", server.port)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+def main() -> None:
+    port = 0
+    if len(sys.argv) > 1:
+        try:
+            port = int(sys.argv[1])
+        except ValueError:
+            pass
+    serve(port)
+
+
+if __name__ == "__main__":
+    main()

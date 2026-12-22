@@ -26,6 +26,7 @@ dev = [
 
 [project.scripts]
 readout = "readout:main"
+readout-sidecar = "readout.sidecar:main"
 
 [build-system]
 requires = ["uv_build>=0.13.1,<0.14.0"]

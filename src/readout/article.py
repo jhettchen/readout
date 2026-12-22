@@ -1,0 +1,157 @@
+"""A document as structured blocks of sentences — the sidecar's wire format.
+
+The frontend renders from this and never sees third-party HTML: a fetched page
+is parsed into a fixed, tiny vocabulary of block kinds here, so nothing from a
+remote site can reach the WebView as markup.
+
+Every sentence carries a stable index. That index is the handle for the whole
+player: request audio for sentence 12, highlight sentence 12, click sentence 12
+to start reading there.
+"""
+
+from __future__ import annotations
+
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field, asdict
+from typing import Iterator
+
+from .sentences import split_sentences
+
+# Block kinds the frontend knows how to style. Anything unrecognized in a
+# source document is rendered as a paragraph rather than passed through.
+HEADING = "heading"
+PARAGRAPH = "paragraph"
+QUOTE = "quote"
+LIST_ITEM = "list_item"
+KINDS = (HEADING, PARAGRAPH, QUOTE, LIST_ITEM)
+
+
+@dataclass
+class Span:
+    """One sentence, addressed by index and locatable within its block."""
+
+    index: int  # position in the article's reading order
+    text: str
+    start: int  # offset within the block's text
+    end: int
+
+
+@dataclass
+class Block:
+    kind: str
+    text: str
+    spans: list[Span] = field(default_factory=list)
+    level: int = 0  # heading level, 1-6; 0 for everything else
+
+
+@dataclass
+class Article:
+    title: str
+    source: str
+    kind: str  # the source kind: pdf, epub, url, text, ...
+    blocks: list[Block] = field(default_factory=list)
+
+    @property
+    def sentences(self) -> list[Span]:
+        return [s for b in self.blocks for s in b.spans]
+
+    @property
+    def word_count(self) -> int:
+        return sum(len(b.text.split()) for b in self.blocks)
+
+    def sentence(self, index: int) -> Span | None:
+        for b in self.blocks:
+            for s in b.spans:
+                if s.index == index:
+                    return s
+        return None
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["word_count"] = self.word_count
+        d["sentence_count"] = len(self.sentences)
+        return d
+
+
+def _number(blocks: list[Block]) -> list[Block]:
+    """Assign reading-order indices across the whole article."""
+    n = 0
+    for b in blocks:
+        for s in b.spans:
+            s.index = n
+            n += 1
+    return blocks
+
+
+def _make_block(kind: str, text: str, level: int = 0) -> Block | None:
+    text = " ".join(text.split())
+    if not text:
+        return None
+    spans = [Span(0, s.text, s.start, s.end) for s in split_sentences(text)]
+    if not spans:
+        return None
+    return Block(kind=kind, text=text, spans=spans, level=level)
+
+
+def from_text(text: str, source: str, kind: str, title: str = "") -> Article:
+    """Build an article from plain text, treating blank lines as breaks.
+
+    Plain-text sources (PDF, DOCX, .txt) carry no structure, so everything
+    becomes a paragraph. Inventing headings from short lines was tempting and
+    rejected: it mis-fires on line-wrapped prose and poetry.
+    """
+    blocks: list[Block] = []
+    for chunk in text.replace("\r\n", "\n").split("\n\n"):
+        b = _make_block(PARAGRAPH, chunk)
+        if b:
+            blocks.append(b)
+    return Article(title=title or source, source=source, kind=kind,
+                   blocks=_number(blocks))
+
+
+_XML_HEADS = {"head": HEADING, "p": PARAGRAPH, "quote": QUOTE, "item": LIST_ITEM}
+
+
+def _all_text(el: ET.Element) -> str:
+    return " ".join(t for t in el.itertext() if t)
+
+
+def from_trafilatura_xml(xml: str, source: str, title: str = "") -> Article:
+    """Build an article from trafilatura's XML output.
+
+    Its vocabulary is small and semantic — <head rend="h2">, <p>, <quote>,
+    <list><item> — which maps onto our block kinds without having to sanitize
+    arbitrary markup.
+    """
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        # Fall back to treating it as prose rather than losing the document.
+        return from_text(xml, source, "url", title)
+
+    blocks: list[Block] = []
+    for el in root.iter():
+        kind = _XML_HEADS.get(el.tag)
+        if kind is None:
+            continue
+        level = 0
+        if kind is HEADING:
+            rend = (el.get("rend") or "h2").lstrip("h")
+            level = int(rend) if rend.isdigit() else 2
+        b = _make_block(kind, _all_text(el), level)
+        if b:
+            blocks.append(b)
+
+    if not blocks:
+        return from_text(_all_text(root), source, "url", title)
+    return Article(title=title or source, source=source, kind="url",
+                   blocks=_number(blocks))
+
+
+def from_document(doc) -> Article:
+    """Build an article from a sources.Document (plain text)."""
+    return from_text(doc.text, source=doc.source, kind=doc.kind, title=doc.title)
+
+
+def iter_sentences(article: Article) -> Iterator[Span]:
+    yield from article.sentences
