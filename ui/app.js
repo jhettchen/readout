@@ -401,8 +401,9 @@ function setPlayIcon(playing) {
   $("play").title = playing ? "Pause" : "Play";
 }
 
-function toggle() {
+async function toggle() {
   if (!article) return;
+  if (!(await ensureKokoro())) return;
   if (player.state === "playing") {
     player.offset = audioContext().currentTime - player.startedAt;
     player.epoch++; // so the stopped source's onended cannot advance us
@@ -556,6 +557,71 @@ async function saveSettings() {
   } catch { /* a failed save is not worth interrupting reading for */ }
 }
 
+/* ---- Kokoro model download -------------------------------------------- */
+
+const MB = 1 << 20;
+let modelPoll = null;
+
+function showModelPrompt(show) {
+  $("models").classList.toggle("visible", show);
+  if (!show) $("models").classList.remove("busy");
+}
+
+/** Is Kokoro usable? If not, offer the download rather than failing later. */
+async function ensureKokoro() {
+  if (el.engine.value !== "kokoro") return true;
+  try {
+    const status = await api("/models");
+    if (status.ready) return true;
+    showModelPrompt(true);
+    return false;
+  } catch {
+    return true; // if we cannot tell, let the synth attempt report it
+  }
+}
+
+async function startModelDownload() {
+  $("models").classList.add("busy");
+  $("models-progress").textContent = "Starting…";
+  try {
+    await api("/models/download", { method: "POST", body: {} });
+  } catch (e) {
+    $("models-progress").textContent = `Could not start: ${e.message || e}`;
+    $("models").classList.remove("busy");
+    return;
+  }
+  clearInterval(modelPoll);
+  modelPoll = setInterval(pollModels, 700);
+}
+
+async function pollModels() {
+  let s;
+  try {
+    s = await api("/models");
+  } catch {
+    return; // transient; the next tick will try again
+  }
+  if (s.state === "error") {
+    clearInterval(modelPoll);
+    $("models").classList.remove("busy");
+    $("models-progress").textContent = s.error;
+    return;
+  }
+  if (s.state === "done" || s.ready) {
+    clearInterval(modelPoll);
+    showModelPrompt(false);
+    say("Kokoro is ready.");
+    invalidateAudio();
+    return;
+  }
+  const pct = s.total ? Math.min(100, (s.received / s.total) * 100) : 0;
+  $("models-fill").style.width = `${pct.toFixed(1)}%`;
+  $("models-progress").textContent =
+    s.state === "verifying"
+      ? "Checking the download…"
+      : `${(s.received / MB).toFixed(0)} of ${(s.total / MB).toFixed(0)} MB`;
+}
+
 /* ---- drag and drop ---------------------------------------------------- */
 
 function initDragDrop() {
@@ -616,6 +682,16 @@ function initEvents() {
     await loadVoices();
     saveSettings();
     invalidateAudio();
+    ensureKokoro();
+  });
+
+  $("models-go").addEventListener("click", startModelDownload);
+  $("models-cancel").addEventListener("click", () => {
+    showModelPrompt(false);
+    // Fall back to a voice that works right now rather than leaving the
+    // user on an engine that cannot speak.
+    el.engine.value = "edge";
+    loadVoices().then(saveSettings);
   });
   el.voice.addEventListener("change", () => { saveSettings(); invalidateAudio(); });
   el.speed.addEventListener("change", () => { saveSettings(); invalidateAudio(); });

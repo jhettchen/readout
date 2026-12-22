@@ -69,6 +69,13 @@ def find_model(filename: str) -> Path | None:
     # source layout: <repo>/src/readout/config.py -> <repo>/models
     candidates.append(Path(__file__).resolve().parent.parent.parent / "models")
     candidates.append(Path.home() / "readout" / "models")
+    # Where the app downloads them on first use.
+    if os.sys.platform == "darwin":
+        candidates.append(
+            Path.home() / "Library" / "Application Support" / "Readout" / "models"
+        )
+    else:
+        candidates.append(Path.home() / ".local" / "share" / "readout" / "models")
     for base in candidates:
         p = base / filename
         if p.exists():

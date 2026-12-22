@@ -109,7 +109,8 @@ pub fn run() {
 
             // Start the backend before showing anything, so the UI never
             // renders controls that cannot work yet.
-            let sidecar = match Sidecar::start(project_root()) {
+            let resources = app.path().resource_dir().ok();
+            let sidecar = match Sidecar::start(resources, project_root()) {
                 Ok(s) => Arc::new(s),
                 Err(e) => {
                     log::error!("Sidecar failed to start: {e}");

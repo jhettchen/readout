@@ -36,12 +36,17 @@ from . import config
 from .article import Article, from_document, from_text, from_trafilatura_xml
 from .engine import ENGINE_LABELS, ENGINE_REGISTRY, SAMPLE_RATE
 from .log import setup_logging
+from . import models
 from .sources import SourceError, from_file, from_url
 from .web_structured import structured_from_html_file, structured_from_url
 
 log = logging.getLogger(__name__)
 
 _MAX_BODY = 8 * 1024 * 1024  # a pasted document, not a file upload
+
+
+# Shared download state, polled by the UI while models are fetched.
+MODEL_PROGRESS = models.Progress()
 
 
 class EngineCache:
@@ -63,11 +68,11 @@ class EngineCache:
     def _build(self, engine_id: str):
         cls = ENGINE_REGISTRY[engine_id]
         if engine_id == "kokoro":
-            model = config.find_model("kokoro-v1.0.onnx")
-            voices = config.find_model("voices-v1.0.bin")
+            model = models.locate("kokoro-v1.0.onnx")
+            voices = models.locate("voices-v1.0.bin")
             if model is None or voices is None:
                 raise SourceError(
-                    "Kokoro model files are not installed yet."
+                    "Kokoro's voice model is not downloaded yet."
                 )
             return cls(str(model), str(voices))
         return cls()
@@ -165,6 +170,14 @@ class Handler(BaseHTTPRequestHandler):
                                         "voices": self.server.engines.voices(eid)})
             if route.path == "/config":
                 return self._json(200, config.load_config())
+            if route.path == "/models":
+                snap = MODEL_PROGRESS.snapshot()
+                snap["files"] = [
+                    {"name": m.name, "size": m.size,
+                     "present": models.locate(m.name) is not None}
+                    for m in models.KOKORO_MODELS
+                ]
+                return self._json(200, snap)
         except (SourceError, ValueError) as e:
             return self._error(400, str(e))
         except Exception as e:  # noqa: BLE001
@@ -182,6 +195,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, self._document(body).to_dict())
             if route.path == "/synthesize":
                 return self._synthesize(body)
+            if route.path == "/models/download":
+                started = models.start(MODEL_PROGRESS)
+                return self._json(200, {"started": started,
+                                        **MODEL_PROGRESS.snapshot()})
             if route.path == "/config":
                 if not isinstance(body, dict):
                     raise ValueError("Config must be an object")

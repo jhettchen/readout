@@ -104,6 +104,24 @@
   <div id="status"></div>
   <div id="drop"><div class="box">Drop a document to read it</div></div>
 
+  <!-- Kokoro's weights are 337 MB, so they are fetched on first use rather
+       than shipped in the app. -->
+  <div id="models">
+    <div class="card">
+      <h2>Download the Kokoro voice?</h2>
+      <p id="models-why">
+        Kokoro runs entirely on your Mac, with no network once it is set up.
+        Its voice model is a 337 MB download, kept outside the app.
+      </p>
+      <div class="bar"><div class="fill" id="models-fill"></div></div>
+      <p class="muted" id="models-progress"></p>
+      <div class="actions">
+        <button id="models-cancel">Use another voice</button>
+        <button class="primary" id="models-go">Download</button>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="app.js"></script>
 </body>
 </html>

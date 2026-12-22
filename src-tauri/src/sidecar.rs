@@ -36,8 +36,11 @@ pub struct Sidecar {
 
 impl Sidecar {
     /// Start the sidecar and wait for its handshake.
-    pub fn start(project_root: Option<PathBuf>) -> Result<Self, String> {
-        let mut cmd = Self::command(project_root)?;
+    pub fn start(
+        resource_dir: Option<PathBuf>,
+        project_root: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        let mut cmd = Self::command(resource_dir, project_root)?;
         // stdin stays an open pipe we never write to. If this process dies
         // without running its cleanup -- a crash, or a SIGKILL -- the pipe
         // closes, the sidecar reads EOF and exits itself. Without this an
@@ -68,13 +71,16 @@ impl Sidecar {
     /// The bundled sidecar binary if there is one, otherwise `uv run` from a
     /// checkout. Phase 5 ships the frozen binary; until then this keeps the
     /// build loop fast, since freezing on every iteration is painful.
-    fn command(project_root: Option<PathBuf>) -> Result<Command, String> {
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                let bundled = dir.join("readout-sidecar");
-                if bundled.is_file() {
-                    return Ok(Command::new(bundled));
-                }
+    fn command(
+        resource_dir: Option<PathBuf>,
+        project_root: Option<PathBuf>,
+    ) -> Result<Command, String> {
+        // The frozen sidecar, shipped inside the app bundle.
+        if let Some(res) = resource_dir {
+            let bundled = res.join("sidecar").join("readout-sidecar");
+            if bundled.is_file() {
+                log::info!("Using bundled sidecar at {}", bundled.display());
+                return Ok(Command::new(bundled));
             }
         }
 

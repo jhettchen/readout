@@ -217,3 +217,23 @@ class TestConfig:
         with pytest.raises(urllib.error.HTTPError) as e:
             call(server, "/config", ["not", "an", "object"])
         assert e.value.code == 400
+
+
+class TestModels:
+    def test_reports_file_list_and_readiness(self, server):
+        _, body = call(server, "/models")
+        names = {f["name"] for f in body["files"]}
+        assert names == {"kokoro-v1.0.onnx", "voices-v1.0.bin"}
+        assert isinstance(body["ready"], bool)
+        assert body["total"] > 0
+
+    def test_download_is_not_started_twice(self, server, monkeypatch):
+        """A second click must not run two downloads over the same files."""
+        from readout import models, sidecar
+        monkeypatch.setattr(models, "download", lambda p: None)
+        sidecar.MODEL_PROGRESS.set(state="downloading")
+        try:
+            _, body = call(server, "/models/download", {})
+            assert body["started"] is False
+        finally:
+            sidecar.MODEL_PROGRESS.set(state="idle")
