@@ -136,8 +136,8 @@ pub fn run() {
             let quit = MenuItem::with_id(app, "quit", "Quit Readout", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &sep, &quit])?;
 
-            // A dedicated monochrome icon: macOS masks a template image to
-            // one colour, which would turn the gradient app icon into a blob.
+            // A dedicated icon without the tile: macOS masks a template image
+            // to one colour, which would turn the app icon into a blob.
             let tray_icon = tauri::image::Image::from_bytes(
                 include_bytes!("../icons/tray.png"),
             )?;
