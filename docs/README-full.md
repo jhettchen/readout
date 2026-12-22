@@ -282,8 +282,13 @@ These environment variables are for development:
 
 - Search within a document
 - Time left in the chapter and the whole document
-- Word-level highlighting (Edge TTS can report it; Kokoro and `say` cannot)
-- Developer ID signing and notarization
+- Media keys and AirPods controls
+- A signed download, so it opens on any Apple silicon Mac
+- Save a chapter or document as audio
+- Scanned PDFs, using the Mac's own text recognition
+- Custom pronunciations
+- Sleep timer
+- Word-level highlighting
 
 ## Credits
 
