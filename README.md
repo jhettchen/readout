@@ -51,12 +51,7 @@ menu-bar app that read selected text and documents aloud; that is everything
 in the first commit. Its speech engines and clipboard capture are still in use
 nearly unchanged.
 
-Claude has done the work since, through Claude Code:
-
-- **Claude Opus 5** made the desktop app, the sentence-by-sentence reading, the
-  classic Mac look and the colour schemes.
-- **Claude Opus 5.6** made the PDF, EPUB and Word views, the library, the
-  sidebar, bookmarks and the icon.
+Claude has done the work since, through Claude Code (Opus 5 and 5.6).
 
 (The first commit names Claude as co-author. That is a mistake: the code in it
 is DeepSeek's.)
