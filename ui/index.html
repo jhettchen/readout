@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Readout</title>
+  <style>
+    :root { color-scheme: light dark; font-family: -apple-system, system-ui, sans-serif; }
+    body { margin: 0; display: grid; place-items: center; height: 100vh; }
+    main { text-align: center; opacity: .75; }
+    code { font-size: .85em; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Readout</h1>
+    <p id="status">Connecting to the speech backend…</p>
+    <p><code id="detail"></code></p>
+  </main>
+  <script type="module">
+    // Phase 2 placeholder: prove the shell can reach the sidecar. The real
+    // interface arrives in phase 3.
+    const status = document.getElementById("status");
+    const detail = document.getElementById("detail");
+    try {
+      if (!window.__TAURI__) throw new Error("Tauri API not injected");
+      const { invoke } = window.__TAURI__.core;
+      // The plugin's fetch runs the request in Rust. WKWebView's App
+      // Transport Security refuses plain HTTP even to loopback, and the
+      // alternative -- an ATS exception in Info.plist -- loosens the whole
+      // app's network policy to fix one local call.
+      const { fetch } = window.__TAURI__.http;
+      const info = await invoke("sidecar_info");
+      const r = await fetch(`http://127.0.0.1:${info.port}/engines`, {
+        headers: { Authorization: `Bearer ${info.token}` },
+      });
+      const body = await r.json();
+      const hk = await invoke("hotkey_status");
+      status.textContent = "Speech backend connected.";
+      detail.textContent =
+        body.engines.map((e) => e.label).join(" · ") +
+        ` — hotkey ${hk.accelerator}: ${hk.registered ? "registered" : "NOT registered"}`;
+    } catch (e) {
+      status.textContent = "Could not reach the speech backend.";
+      detail.textContent = String(e);
+    }
+    window.__TAURI__.event.listen("readout://hotkey", () => {
+      status.textContent = "Hotkey fired at " + new Date().toLocaleTimeString();
+    });
+  </script>
+</body>
+</html>

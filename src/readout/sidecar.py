@@ -247,9 +247,32 @@ class Sidecar(ThreadingHTTPServer):
         return self.socket.getsockname()[1]
 
 
+def _exit_with_parent(server: "Sidecar") -> None:
+    """Shut down when the parent closes our stdin.
+
+    The Tauri shell hands us a stdin pipe it never writes to. If it dies
+    without running its cleanup -- a crash, or a SIGKILL -- the pipe closes
+    and we read EOF here, rather than lingering as an orphan holding a port
+    and, with Kokoro loaded, a few hundred MB of RSS.
+    """
+
+    def watch() -> None:
+        try:
+            while sys.stdin.readline():
+                pass  # the parent never writes, but tolerate it if it does
+        except Exception:  # noqa: BLE001 - a closed pipe is the normal path
+            pass
+        log.info("Parent closed stdin; shutting down")
+        server.shutdown()
+
+    threading.Thread(target=watch, daemon=True, name="parent-watch").start()
+
+
 def serve(port: int = 0) -> None:
     setup_logging()
     server = Sidecar(port=port)
+    if not sys.stdin.closed:
+        _exit_with_parent(server)
     # One JSON line on stdout is the handshake with the Rust side.
     print(json.dumps({"ready": True, "port": server.port, "token": server.token}),
           flush=True)
