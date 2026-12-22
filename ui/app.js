@@ -245,6 +245,7 @@ function render(doc) {
   keepPlace({ now: true }); // of whatever this replaces
   article = doc;
   spans = doc.blocks.flatMap((b) => b.spans);
+  bookmarks = doc.bookmarks;
   el.article.replaceChildren();
   pictures.clear();
 
@@ -270,7 +271,12 @@ function render(doc) {
   resetPlayer();
   if (doc.pages.length) pages.open(doc, spans);
   else pages.close();
-  sideUseful = side.open({ pages: doc.pages, entries: contents });
+  sideUseful = side.open({
+    pages: doc.pages, entries: contents,
+    bookmarks: doc.library_id ? bookmarks.map(describe) : null,
+  });
+  $("btn-mark").hidden = !doc.library_id;
+  drawFlags();
   $("btn-side").hidden = !sideUseful;
   showSide(sideWanted());
   setView(doc.pages.length ? localStorage.getItem("readout.view") || "page" : "text");
@@ -290,11 +296,13 @@ async function showStart() {
   spans = [];
   nodes = [];
   contents = inOrder = [];
+  bookmarks = [];
   pinned = null;
   side.close();
   sideUseful = false;
   showSide(false);
   $("btn-side").hidden = true;
+  $("btn-mark").hidden = true;
   pictures.clear();
   pages.close();
   pages.show(false);
@@ -422,6 +430,7 @@ function updateFollow() {
 
 function updatePagebar() {
   updateFollow();
+  updateBookmark();
   if (!article || !article.pages.length) return;
   const page = currentPage();
   const last = article.pages.length - 1;
@@ -533,6 +542,101 @@ function initChapters() {
   });
 }
 
+/* ---- bookmarks --------------------------------------------------------- */
+/*
+ * A bookmark is a sentence's number. The library keeps them, and finds the
+ * sentences again if the document is edited.
+ */
+
+let bookmarks = []; // sentence numbers, in order
+
+/** The sentence a bookmark would go on: the one being read if it is in sight,
+ *  and otherwise the first one on screen. */
+function placeNow() {
+  const reading = player.state !== "idle" || player.index > 0;
+  return reading && sentenceVisible(player.index) ? player.index : firstInView();
+}
+
+/** What the sidebar says about one: its words, and roughly where it is. */
+function describe(index) {
+  const span = spans[index];
+  let where = `${Math.round((index / spans.length) * 100)}% through`;
+  if (span.rects.length) where = `Page ${span.rects[0][0] + 1}`;
+  else if (article.chapters.length > 1) {
+    const block = article.blocks.findIndex((b) => b.spans.includes(span));
+    where = article.chapters.findLast((c) => c.block <= block)?.title || where;
+  }
+  return { text: span.text, where };
+}
+
+function drawFlags() {
+  for (const n of el.article.querySelectorAll(".s.kept")) n.classList.remove("kept");
+  for (const index of bookmarks) sentenceNodes(index)[0]?.classList.add("kept");
+  pages.flag(bookmarks);
+}
+
+function updateBookmark() {
+  // Working out the place takes measuring, so only when it could matter.
+  const n = article && bookmarks.length ? bookmarks.indexOf(placeNow()) : -1;
+  side.mark("bookmarks", n);
+  const button = $("btn-mark");
+  button.setAttribute("aria-pressed", n >= 0);
+  button.title = n >= 0 ? "Remove this bookmark (⌘D)" : "Bookmark this place (⌘D)";
+}
+
+async function setBookmark(index, on) {
+  const doc = article;
+  const show = (add) => {
+    const others = bookmarks.filter((i) => i !== index);
+    bookmarks = add ? [...others, index].sort((a, b) => a - b) : others;
+    drawFlags();
+    const was = sideUseful;
+    sideUseful = side.setBookmarks(bookmarks.map(describe));
+    $("btn-side").hidden = !sideUseful;
+    // For a document with nothing else to list, the first one brings the
+    // sidebar and the last one takes it away.
+    if (sideUseful !== was) showSide(sideWanted());
+    updateBookmark();
+  };
+  show(on);
+  say(on ? "Bookmark added." : "Bookmark removed.");
+  try {
+    await api("/library/bookmark", {
+      method: "POST", body: { id: doc.library_id, index, on },
+    });
+  } catch (e) {
+    if (article === doc) show(!on);
+    say(`Could not save the bookmark: ${e.message || e}`, { error: true });
+  }
+}
+
+function toggleBookmark() {
+  if (!article || !spans.length) return;
+  if (!article.library_id) return say("Pasted text is not kept, so it cannot have bookmarks.");
+  const index = placeNow();
+  setBookmark(index, !bookmarks.includes(index));
+}
+
+/** Go to a bookmark, ready to read from it. The voice comes too if it is
+ *  already reading, as it does when a sentence is clicked. */
+function goToBookmark(n) {
+  if (player.state === "idle") setState("paused");
+  seek(bookmarks[n]);
+}
+
+function initBookmarks() {
+  $("btn-mark").addEventListener("click", () => {
+    toggleBookmark();
+    el.scroll.focus({ preventScroll: true }); // so Space plays
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key === "d") {
+      e.preventDefault();
+      if (!e.repeat) toggleBookmark();
+    }
+  });
+}
+
 /* ---- size -------------------------------------------------------------- */
 /*
  * One control for whatever is on screen. PDF pages zoom; everything else has
@@ -622,10 +726,13 @@ function initZoom() {
 
 const side = new Sidebar({
   root: $("side"),
-  tabs: { pages: $("side-pages"), contents: $("side-contents") },
+  tabs: { pages: $("side-pages"), contents: $("side-contents"),
+          bookmarks: $("side-bookmarks") },
   fetchPage: (n, width) => image(`/page?doc=${article.doc_id}&n=${n}&w=${width}`),
   onPage: (n, how) => { goToPage(n); chosen(how); },
   onEntry: (n, how) => { goToEntry(n); chosen(how); },
+  onBookmark: (n, how) => { goToBookmark(n); chosen(how); },
+  onRemove: (n) => setBookmark(bookmarks[n], false),
 });
 
 /** Too narrow to share: the sidebar covers the text, and leaves once used. */
@@ -1276,6 +1383,7 @@ async function boot() {
   initZoom();
   initChapters();
   initSide();
+  initBookmarks();
   initEvents();
   try {
     sidecar = await invoke("sidecar_info");

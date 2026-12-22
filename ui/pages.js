@@ -99,7 +99,7 @@ export class PageView {
         return d;
       };
       return { n, w, h, node, hover: layer("hovered"), mark: layer("spoken"),
-               boxes: [], img: null, width: 0, near: false };
+               flags: layer("flags"), boxes: [], img: null, width: 0, near: false };
     });
     for (const span of spans) {
       for (const [n, x0, y0, x1, y1] of span.rects) {
@@ -335,6 +335,28 @@ export class PageView {
     this.active = index;
     if (index === this.hovered) this.erase("hover", index);
     this.draw("mark", index);
+  }
+
+  /** Put a ribbon beside the line each of these sentences starts on. */
+  flag(indices) {
+    for (const p of this.pages) p.flags.replaceChildren();
+    for (const index of indices) {
+      const first = this.spans[index]?.rects[0];
+      if (!first) continue;
+      const [n, x0, y0, , y1] = first;
+      const page = this.pages[n];
+      // A sentence can start mid-line. Follow the words before it back to the
+      // margin, but not across the gap between two columns.
+      const middle = (y0 + y1) / 2;
+      const line = page.boxes.filter((b) => b.y0 < middle && b.y1 > middle)
+        .sort((a, b) => b.x0 - a.x0);
+      let left = x0;
+      for (const b of line) if (b.x0 < left && b.x1 > left - 9) left = b.x0;
+      const d = document.createElement("div");
+      d.style.left = `${(left / page.w) * 100}%`;
+      d.style.top = `${(y0 / page.h) * 100}%`;
+      page.flags.append(d);
+    }
   }
 
   /** Where a sentence is in the window: {top, bottom, left, right}. */

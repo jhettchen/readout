@@ -198,3 +198,68 @@ class TestOverHttp:
         with pytest.raises(urllib.error.HTTPError) as e:
             call(server, path, token=None)
         assert e.value.code == 401
+
+
+def bookmarked(lib, note, doc):
+    return lib.opened(str(note), doc).bookmarked
+
+
+def test_bookmarks_survive_a_restart_in_reading_order(lib, note):
+    eid, _ = opened(lib, str(note), article(*ABC))
+    for index in (3, 1, 3):
+        lib.bookmark(eid, index, on=True)
+    again = Library(lib.folder)
+    assert bookmarked(again, note, article(*ABC)) == [1, 3]
+    again.bookmark(eid, 1, on=False)
+    assert bookmarked(Library(lib.folder), note, article(*ABC)) == [3]
+
+
+def test_bookmarks_follow_their_sentences_when_the_document_changes(lib, note):
+    eid, _ = opened(lib, str(note), article(*ABC))
+    lib.bookmark(eid, 1, on=True)
+    lib.bookmark(eid, 3, on=True)
+    longer = article("New opening.", ABC[0], ABC[1], "Something else.", *ABC[2:])
+    assert bookmarked(lib, note, longer) == [2, 5]
+    # Removing one goes by where it is now.
+    lib.bookmark(eid, 2, on=False)
+    assert bookmarked(lib, note, article(*ABC)) == [3]
+
+
+def test_bookmark_needs_a_real_sentence_in_a_known_document(lib, note):
+    eid, _ = opened(lib, str(note), article(*ABC))
+    for index in (-1, len(ABC)):
+        with pytest.raises(ValueError):
+            lib.bookmark(eid, index, on=True)
+    with pytest.raises(ValueError):
+        lib.bookmark("nope", 0, on=True)
+
+
+def test_bookmarked_documents_do_not_fall_off_the_end(lib, tmp_path, monkeypatch):
+    monkeypatch.setattr("readout.library._KEEP", 2)
+    ids = []
+    for n in range(5):
+        p = tmp_path / f"{n}.txt"
+        p.write_text(f"Document {n}.")
+        ids.append(opened(lib, str(p), article(f"Document {n}."))[0])
+        if n == 0:
+            lib.bookmark(ids[0], 0, on=True)
+    assert {d["id"] for d in lib.list()} == {ids[0], ids[3], ids[4]}
+
+
+def test_damaged_bookmarks_are_dropped_and_the_document_kept(lib, note):
+    eid, _ = opened(lib, str(note), article(*ABC))
+    lib.bookmark(eid, 2, on=True)
+    path = lib.folder / "library.json"
+    data = json.loads(path.read_text())
+    data["documents"][0]["bookmarks"] += ["x", {"mark": "y"}, {"index": "3"}, None]
+    path.write_text(json.dumps(data))
+    assert bookmarked(Library(lib.folder), note, article(*ABC)) == [2]
+
+
+def test_bookmarks_over_http(server, note):
+    _, d = call(server, "/document", {"path": str(note)})
+    assert d["bookmarks"] == []
+    call(server, "/library/bookmark", {"id": d["library_id"], "index": 2, "on": True})
+    assert call(server, "/document", {"path": str(note)})[1]["bookmarks"] == [2]
+    call(server, "/library/bookmark", {"id": d["library_id"], "index": 2, "on": False})
+    assert call(server, "/document", {"path": str(note)})[1]["bookmarks"] == []

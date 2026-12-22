@@ -16,7 +16,7 @@ import logging
 import os
 import threading
 import time
-from dataclasses import asdict, dataclass, fields, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 import pymupdf
@@ -26,7 +26,7 @@ from .pdf_structured import PDF_LOCK
 
 log = logging.getLogger(__name__)
 
-_KEEP = 200  # entries; the oldest fall off the end
+_KEEP = 200  # entries; the oldest fall off the end, unless bookmarked
 COVER_WIDTH = 320  # pixels, twice the size it is shown at
 
 
@@ -57,10 +57,25 @@ class Entry:
     heard: bool = False
     finished: bool = False
     cover: bool = False
+    # {"index", "mark"} each, found again after an edit as the place is. The
+    # words themselves are not stored; they come from the document.
+    bookmarks: list[dict] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        # The file may have been edited by hand, or be from another version.
+        self.bookmarks = [
+            {"index": max(0, b["index"]), "mark": str(b.get("mark", ""))}
+            for b in (self.bookmarks if isinstance(self.bookmarks, list) else [])
+            if isinstance(b, dict) and isinstance(b.get("index"), int)]
 
     @property
     def is_file(self) -> bool:
         return "://" not in self.source
+
+    @property
+    def bookmarked(self) -> list[int]:
+        """The bookmarked sentences, in reading order."""
+        return sorted({b["index"] for b in self.bookmarks})
 
 
 def _mark(text: str) -> str:
@@ -145,12 +160,15 @@ class Library:
             entry.title, entry.author = article.title, article.author
             entry.words, entry.sentences = article.word_count, len(marks)
             entry.opened = time.time()
-            entry.index = self._find(entry, marks)
+            entry.index = self._find(entry.index, entry.mark, marks)
+            for b in entry.bookmarks:
+                b["index"] = self._find(b["index"], b["mark"], marks)
             if cover:
                 entry.cover = self._write_cover(entry.id, cover)
             self._marks[entry.id] = marks
             for old in sorted(self._entries.values(), key=lambda e: -e.opened)[_KEEP:]:
-                self._drop(old.id)
+                if not old.bookmarks:
+                    self._drop(old.id)
             self._save()
             return replace(entry, index=0 if entry.finished else entry.index)
 
@@ -165,14 +183,14 @@ class Library:
         return None
 
     @staticmethod
-    def _find(entry: Entry, marks: list[str]) -> int:
+    def _find(index: int, mark: str, marks: list[str]) -> int:
         """Where the saved sentence is now: the nearest one that matches."""
         if not marks:
             return 0
-        at = min(entry.index, len(marks) - 1)
-        if not entry.mark or marks[at] == entry.mark:
+        at = min(index, len(marks) - 1)
+        if not mark or marks[at] == mark:
             return at
-        same = [i for i, m in enumerate(marks) if m == entry.mark]
+        same = [i for i, m in enumerate(marks) if m == mark]
         return min(same, key=lambda i: abs(i - at)) if same else at
 
     def keep_place(self, entry_id: str, index: int, finished: bool = False,
@@ -186,6 +204,21 @@ class Library:
             entry.mark = marks[entry.index] if entry.index < len(marks) else ""
             entry.finished = finished
             entry.heard = heard
+            self._save()
+
+    def bookmark(self, entry_id: str, index: int, on: bool) -> None:
+        """Add or remove the bookmark at a sentence."""
+        with self._lock:
+            entry = self._entries.get(entry_id)
+            if entry is None:
+                raise ValueError("That document is no longer in the library")
+            marks = self._marks.get(entry_id, [])
+            if on and not 0 <= index < len(marks):
+                raise ValueError("No such sentence")
+            kept = [b for b in entry.bookmarks if b["index"] != index]
+            if on:
+                kept.append({"index": index, "mark": marks[index]})
+            entry.bookmarks = kept
             self._save()
 
     # -- the list ------------------------------------------------------

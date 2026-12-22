@@ -258,6 +258,11 @@ class Handler(BaseHTTPRequestHandler):
                     finished=bool(body.get("finished", False)),
                     heard=bool(body.get("heard", True)))
                 return self._json(200, {"ok": True})
+            if route.path == "/library/bookmark":
+                self.server.library.bookmark(
+                    str(body.get("id", "")), int(body.get("index", -1)),
+                    on=bool(body.get("on", True)))
+                return self._json(200, {"ok": True})
             if route.path == "/library/remove":
                 self.server.library.remove(str(body.get("id", "")))
                 return self._json(200, {"ok": True})
@@ -325,6 +330,7 @@ class Handler(BaseHTTPRequestHandler):
         entry = self.server.library.opened(source, article, cover)
         article.library_id, article.resume = entry.id, entry.index
         article.heard, article.finished = entry.heard, entry.finished
+        article.bookmarks = entry.bookmarked
         return article
 
     def _synthesize(self, body: dict) -> None:

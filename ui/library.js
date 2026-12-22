@@ -71,7 +71,10 @@ export class LibraryShelf {
 
     const remove = document.createElement("button");
     remove.className = "remove";
-    remove.title = "Remove from the library (the document itself is not touched)";
+    const kept = doc.bookmarks?.length;
+    remove.title = `Remove from the library${
+      kept ? `, with ${kept === 1 ? "its bookmark" : `its ${kept} bookmarks`}` : ""
+    } (the document itself is not touched)`;
     remove.setAttribute("aria-label", `Remove ${doc.title} from the library`);
     remove.textContent = "×";
     remove.addEventListener("click", async () => {

@@ -1,24 +1,27 @@
 /* Readout — the sidebar.
  *
- * Two lists down the left of a document: small pictures of its pages, and its
- * table of contents. A PDF can have both; a book or a Word file has only the
- * contents. This draws the lists and reports what is chosen. Where each entry
- * leads, and which one is current, is worked out by app.js.
+ * Three lists down the left of a document: small pictures of its pages, its
+ * table of contents, and the bookmarks in it. A PDF can have them all; a book
+ * or a Word file has no pages. This draws the lists and reports what is
+ * chosen. Where each entry leads, and which one is current, is worked out by
+ * app.js.
  */
 
 const THUMB = 116; // CSS pixels across
 const AT_ONCE = 2; // pictures being fetched; the page being read comes first
 
 export class Sidebar {
-  constructor({ root, tabs, fetchPage, onPage, onEntry }) {
+  constructor({ root, tabs, fetchPage, onPage, onEntry, onBookmark, onRemove }) {
     this.root = root;
-    this.tabs = tabs; // { pages, contents }, the buttons
+    this.tabs = tabs; // { pages, contents, bookmarks }, the buttons
     this.lists = {
       pages: root.querySelector(".thumbs"),
       contents: root.querySelector(".toc"),
+      bookmarks: root.querySelector(".bookmarks"),
     };
+    this.onRemove = onRemove;
     this.fetchPage = fetchPage; // (page, pixelWidth) -> Promise<Blob>
-    this.current = { pages: -1, contents: -1 };
+    this.reset();
     this.thumbs = [];
     this.waiting = [];
     this.busy = 0;
@@ -35,15 +38,17 @@ export class Sidebar {
       this.pump();
     }, { root: this.lists.pages, rootMargin: "60% 0px" });
 
-    for (const [name, choose] of [["pages", onPage], ["contents", onEntry]]) {
+    for (const [name, choose] of [
+      ["pages", onPage], ["contents", onEntry], ["bookmarks", onBookmark],
+    ]) {
       const list = this.lists[name];
       list.addEventListener("click", (e) => {
-        const node = e.target.closest("button");
+        const node = e.target.closest("[data-n]");
         // A click made with the keyboard has no detail; focus stays put then,
         // so the arrows can carry on from there.
         if (node) choose(Number(node.dataset.n), { keyboard: e.detail === 0 });
       });
-      list.addEventListener("keydown", (e) => this.arrow(e, list));
+      list.addEventListener("keydown", (e) => this.key(e, name));
       tabs[name].addEventListener("click", () => {
         localStorage.setItem("readout.side.tab", name);
         this.showTab(name);
@@ -51,16 +56,48 @@ export class Sidebar {
     }
   }
 
-  /** Fill in for a document. Returns whether there is anything to show. */
-  open({ pages, entries }) {
+  /** The buttons in each list, and which of them is current. */
+  reset() {
+    this.items = { pages: [], contents: [], bookmarks: [] };
+    this.current = { pages: -1, contents: -1, bookmarks: -1 };
+  }
+
+  /** Fill in for a document. Returns whether there is anything to show.
+   *  `bookmarks` is null for one that cannot have any. */
+  open({ pages, entries, bookmarks }) {
     this.close();
-    const has = { pages: pages.length > 1, contents: entries.length > 1 };
-    if (has.pages) this.fillPages(pages);
-    if (has.contents) this.fillContents(entries);
-    this.root.querySelector(".side-head").hidden = !(has.pages && has.contents);
-    const wanted = localStorage.getItem("readout.side.tab") || "pages";
-    this.showTab(has[wanted] ? wanted : has.pages ? "pages" : "contents");
-    return has.pages || has.contents;
+    if (pages.length > 1) this.fillPages(pages);
+    if (entries.length > 1) this.fillContents(entries);
+    if (bookmarks) this.fillBookmarks(bookmarks);
+    const useful = this.offer(Boolean(bookmarks));
+    const wanted = localStorage.getItem("readout.side.tab");
+    this.showTab([wanted, "pages", "contents"].find((t) => this.items[t]?.length)
+      || "bookmarks");
+    return useful;
+  }
+
+  /** Show the tabs there is a use for. Bookmarks is offered while empty, to
+   *  say how to add one, but is not worth a sidebar all to itself then. */
+  offer(canBookmark) {
+    const { pages, contents, bookmarks } = this.items;
+    const has = { pages: pages.length > 0, contents: contents.length > 0,
+                  bookmarks: canBookmark };
+    for (const [name, tab] of Object.entries(this.tabs)) tab.hidden = !has[name];
+    this.root.querySelector(".side-head").hidden =
+      Object.values(has).filter(Boolean).length < 2;
+    return has.pages || has.contents || bookmarks.length > 0;
+  }
+
+  /** The bookmarks have changed. Returns as open() does. */
+  setBookmarks(bookmarks) {
+    const list = this.lists.bookmarks;
+    const at = this.items.bookmarks.indexOf(document.activeElement);
+    const top = list.scrollTop;
+    this.fillBookmarks(bookmarks);
+    list.scrollTop = top;
+    // Removing one with the keyboard leaves you on the next.
+    if (at >= 0) this.items.bookmarks[Math.min(at, bookmarks.length - 1)]?.focus();
+    return this.offer(true);
   }
 
   close() {
@@ -69,7 +106,7 @@ export class Sidebar {
     this.thumbs.forEach((t) => this.release(t));
     this.thumbs = [];
     this.waiting = [];
-    this.current = { pages: -1, contents: -1 };
+    this.reset();
     for (const list of Object.values(this.lists)) {
       list.replaceChildren();
       list.scrollTop = 0;
@@ -94,13 +131,51 @@ export class Sidebar {
   }
 
   fillContents(entries) {
-    this.lists.contents.append(...entries.map((entry, n) => {
+    this.items.contents = entries.map((entry, n) => {
       const node = this.button(n, "entry");
       node.style.setProperty("--level", Math.min(entry.level, 4));
       node.textContent = entry.title;
       node.title = entry.title;
       return node;
-    }));
+    });
+    this.lists.contents.append(...this.items.contents);
+  }
+
+  fillBookmarks(bookmarks) {
+    this.items.bookmarks = [];
+    this.current.bookmarks = -1;
+    const rows = bookmarks.map(({ text, where }, n) => {
+      const node = this.button(n, "entry");
+      node.title = text;
+      const words = document.createElement("span");
+      words.className = "words";
+      words.textContent = text;
+      const place = document.createElement("span");
+      place.className = "where";
+      place.textContent = where;
+      node.append(words, place);
+      this.items.bookmarks.push(node);
+
+      const remove = document.createElement("button");
+      remove.className = "remove";
+      remove.tabIndex = -1; // Delete does it from the keyboard
+      remove.title = "Remove this bookmark";
+      remove.setAttribute("aria-label", `Remove the bookmark at “${text}”`);
+      remove.textContent = "×";
+      remove.addEventListener("click", () => this.onRemove(n));
+
+      const row = document.createElement("div");
+      row.className = "row";
+      row.append(node, remove);
+      return row;
+    });
+    if (!rows.length) {
+      const none = document.createElement("p");
+      none.className = "none";
+      none.textContent = "No bookmarks yet. ⌘D adds one where you are.";
+      rows.push(none);
+    }
+    this.lists.bookmarks.replaceChildren(...rows);
   }
 
   fillPages(pages) {
@@ -116,7 +191,8 @@ export class Sidebar {
       node.append(sheet, number);
       return { n, node, sheet, near: false, url: null };
     });
-    this.lists.pages.append(...this.thumbs.map((t) => t.node));
+    this.items.pages = this.thumbs.map((t) => t.node);
+    this.lists.pages.append(...this.items.pages);
     this.thumbs.forEach((t) => this.observer.observe(t.node));
   }
 
@@ -167,10 +243,10 @@ export class Sidebar {
   /** Mark the current page or entry; -1 for none. */
   mark(name, n) {
     if (this.current[name] === n) return;
-    const { children } = this.lists[name];
-    children[this.current[name]]?.removeAttribute("aria-current");
+    const items = this.items[name];
+    items[this.current[name]]?.removeAttribute("aria-current");
     this.current[name] = n;
-    const node = children[n];
+    const node = items[n];
     if (node) {
       node.setAttribute("aria-current", "true");
       this.lists[name].querySelector('[tabindex="0"]')?.setAttribute("tabindex", "-1");
@@ -183,7 +259,7 @@ export class Sidebar {
   /** Bring the current one into view. */
   follow(name) {
     const list = this.lists[name];
-    const node = list.children[this.current[name]];
+    const node = this.items[name][this.current[name]];
     if (!node || !list.clientHeight) return;
     const box = list.getBoundingClientRect();
     const at = node.getBoundingClientRect();
@@ -191,9 +267,15 @@ export class Sidebar {
     list.scrollTop += at.top - box.top - (box.height - at.height) / 2;
   }
 
-  arrow(e, list) {
-    const all = list.children;
-    const at = Number(e.target.dataset.n);
+  key(e, name) {
+    const all = this.items[name];
+    const at = all.indexOf(e.target);
+    if (at < 0) return;
+    if (name === "bookmarks" && (e.key === "Backspace" || e.key === "Delete")) {
+      e.preventDefault();
+      this.onRemove(at);
+      return;
+    }
     const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: all.length - 1 }[e.key];
     if (to === undefined || !all[to]) return;
     e.preventDefault();

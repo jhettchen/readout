@@ -333,8 +333,9 @@ body { --side: 0px; }
   padding: 7px 10px;
   border-bottom: 1px solid var(--border);
 }
-.side-head .segmented { display: flex; }
-.side-head button { flex: 1; font-size: 11px; }
+.side-head .segmented { display: flex; justify-self: stretch; }
+.side-head .segmented button { flex: 1 1 auto; padding: 3px 0; font-size: 11px; }
+.side-head button[hidden] { display: none; }
 .side-list { flex: 1; min-height: 0; overflow-y: auto; }
 .side-list button {
   border: 0;
@@ -343,6 +344,7 @@ body { --side: 0px; }
 }
 .side-list button:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 #btn-side[aria-pressed="true"] { border-color: var(--border); }
+#btn-mark[aria-pressed="true"] svg { fill: currentColor; }
 
 .toc { padding: 6px 0; }
 .toc .entry {
@@ -359,6 +361,66 @@ body { --side: 0px; }
 .toc .entry[aria-current]:hover:not(:disabled) {
   background: var(--text);
   color: var(--bg);
+}
+
+.bookmarks { padding: 6px 0; }
+.bookmarks .row { position: relative; }
+.bookmarks .entry {
+  display: block;
+  width: 100%;
+  padding: 6px 26px 7px 12px;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+}
+.bookmarks .words {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.bookmarks .where {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--mono-font);
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bookmarks .entry:hover:not(:disabled) { background: var(--hover-fill); color: var(--text); }
+.bookmarks .entry[aria-current],
+.bookmarks .entry[aria-current]:hover:not(:disabled) {
+  background: var(--text);
+  color: var(--bg);
+}
+.bookmarks .entry[aria-current] .where { color: inherit; }
+.bookmarks .remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  padding: 0 0 1px;
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0;
+}
+.bookmarks .row:hover .remove { opacity: 1; }
+.bookmarks .entry[aria-current] + .remove { color: var(--bg); }
+.bookmarks .remove:hover:not(:disabled) { background: var(--text); color: var(--bg); }
+.bookmarks .entry[aria-current] + .remove:hover:not(:disabled) {
+  background: var(--bg);
+  color: var(--text);
+}
+.bookmarks .none {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
 }
 
 .thumbs { padding: 12px 0; }
@@ -627,6 +689,7 @@ input#url::placeholder { color: var(--text-muted); }
 /* ---- article ---------------------------------------------------------- */
 #article {
   display: none;
+  position: relative; /* bookmark ribbons are placed from its edge */
   /* The column widens with the type, keeping its lines the same length. */
   max-width: calc(var(--measure) * var(--t) + 56px);
   padding: 36px 28px 64px;
@@ -768,6 +831,18 @@ input#url::placeholder { color: var(--text-muted); }
   cursor: pointer;
 }
 .s:hover { background: var(--hover-fill); }
+/* A bookmark's ribbon. It is given no height to sit at, so it stays level with
+   the line the sentence starts on, out in the margin. */
+.s.kept::before, .marks.flags div {
+  content: "";
+  position: absolute;
+  width: 9px;
+  height: 14px;
+  background: var(--text);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 68%, 0 100%);
+}
+.s.kept::before { left: 9px; margin-top: .22em; }
+#article li .s.kept::before { left: -19px; }
 .s.active {
   background: var(--highlight);
   color: var(--highlight-text);
@@ -794,15 +869,16 @@ input#url::placeholder { color: var(--text-muted); }
 #chapter { width: min(360px, 38vw); max-width: none; }
 #chapter-count { font-family: var(--mono-font); color: var(--text-muted); }
 
-.segmented { display: inline-flex; justify-self: start; }
-.segmented button { padding: 3px 12px; border-radius: 0; }
-.segmented button:first-child {
-  border-radius: var(--radius-btn) 0 0 var(--radius-btn);
+/* The frame is the group's, so it closes up whichever buttons are hidden. */
+.segmented {
+  display: inline-flex;
+  justify-self: start;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-btn);
+  overflow: hidden;
 }
-.segmented button:last-child {
-  border-radius: 0 var(--radius-btn) var(--radius-btn) 0;
-  border-left: 0;
-}
+.segmented button { padding: 3px 12px; border: 0; border-radius: 0; }
+.segmented button:not([hidden]) ~ button { border-left: 1px solid var(--border); }
 .segmented button[aria-pressed="true"],
 .segmented button[aria-pressed="true"]:hover:not(:disabled) {
   background: var(--text);
@@ -873,6 +949,9 @@ input#url::placeholder { color: var(--text-muted); }
 .marks.spoken { mix-blend-mode: var(--page-blend); }
 .marks.spoken div { background: var(--page-mark); }
 .marks.hovered { mix-blend-mode: multiply; }
+/* On paper whatever the scheme, so always black, with an edge for dark pages. */
+.marks.flags { filter: drop-shadow(0 0 1px #ffffff); }
+.marks.flags div { margin-left: -15px; background: #000000; }
 .marks.hovered div { background: #dedee0; }
 /* Light type on a dark ground: multiplying there would show nothing. */
 .page.dark .marks.spoken { mix-blend-mode: difference; }

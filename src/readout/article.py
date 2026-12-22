@@ -79,7 +79,7 @@ class Chapter:
 
 
 @dataclass
-class Bookmark:
+class OutlineEntry:
     """An entry in a PDF's own outline."""
 
     title: str
@@ -100,13 +100,14 @@ class Article:
     doc_id: str = ""  # also the handle for a book's images
     author: str = ""
     chapters: list[Chapter] = field(default_factory=list)
-    outline: list[Bookmark] = field(default_factory=list)  # PDFs only
+    outline: list[OutlineEntry] = field(default_factory=list)  # PDFs only
     # Its entry in the library and the sentence to resume at. Empty and 0 for
     # pasted text, which is not remembered.
     library_id: str = ""
     resume: int = 0
     heard: bool = False
     finished: bool = False
+    bookmarks: list[int] = field(default_factory=list)  # sentence indices
 
     @property
     def sentences(self) -> list[Span]:

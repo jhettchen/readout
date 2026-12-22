@@ -6,8 +6,8 @@ real pages, and books keep their chapters, pictures and formatting. Each
 sentence is highlighted as it is spoken, and clicking any sentence starts
 reading from there.
 
-There is a library that reopens everything where you stopped, a sidebar for
-finding your way around, and eight colour schemes.
+There is a library that reopens everything where you stopped, bookmarks, a
+sidebar for finding your way around, and eight colour schemes.
 
 Speech comes from one of three engines: a local neural one, macOS's own
 voices, or Microsoft Edge's cloud voices. The first two work offline.
@@ -80,8 +80,9 @@ again from its new place.
 - It keeps paths, not copies. The × on a cover forgets the document and
   leaves the file alone; articles are fetched again each time.
 - Pasted text, and anything read with the hotkey, is not remembered.
-- It holds the last 200, in `~/Library/Application Support/Readout/`:
-  `library.json` and a `covers` folder. `READOUT_DATA` moves both.
+- It holds the last 200, and never drops anything that has bookmarks. It lives
+  in `~/Library/Application Support/Readout/`: `library.json` and a `covers`
+  folder. `READOUT_DATA` moves both.
 
 ## The sidebar
 
@@ -91,8 +92,21 @@ them. Wherever you are is marked, and clicking an entry goes there.
 
 The button by "New", or ⌥⌘S, hides it, and that is remembered. In a window
 under 720 points wide it stays closed until asked for, then covers the text
-and leaves once something is picked. Documents with neither pages nor
-headings have no sidebar.
+and leaves once something is picked. Documents with no pages, headings or
+bookmarks have no sidebar.
+
+## Bookmarks
+
+**⌘D**, or the ribbon at the top left, bookmarks the sentence being read, or
+the first one on screen if you have scrolled away from it. Doing it again there
+removes it. A ribbon in the margin shows where each one is.
+
+The sidebar lists them under Bookmarks. Clicking one goes there, ready to
+play from that sentence; the × beside it, or the Delete key, removes it.
+
+They are saved with the document in the library and follow their sentences if
+the file is edited, so removing the document there removes them too. Pasted
+text is not remembered and cannot have any.
 
 ## Size
 
@@ -200,7 +214,7 @@ System Settings → Privacy & Security has the button to open it anyway.
 - **Space** plays and pauses, **←/→** move a sentence at a time, and **Esc**
   goes back to the start screen.
 - **⌘+**, **⌘−** and **⌘0** change the size; **⌥⌘S** shows or hides the
-  sidebar.
+  sidebar; **⌘D** adds or removes a bookmark.
 - Drop a document anywhere on the window to read it.
 - Closing the window leaves Readout in the menu bar; quit from there.
 
@@ -221,7 +235,7 @@ In development the Rust shell falls back to running the sidecar through
 A bundled sidecar always wins when one is present.
 
 ```bash
-uv run pytest                # 251 tests
+uv run pytest                # 257 tests
 uv run readout-sidecar       # run the backend alone; prints port and token
 ```
 
@@ -232,7 +246,7 @@ src/readout/        the sidecar
   sidecar.py        HTTP API
   sentences.py      sentence splitting
   article.py        the structured document the frontend renders
-  library.py        opened documents, covers and reading positions
+  library.py        opened documents, covers, reading positions, bookmarks
   richtext.py       styled text, lists and tables, for EPUB and Word
   pdf_structured.py PDF layout to sentences, and page images
   engine.py         Kokoro / say / Edge
@@ -243,7 +257,8 @@ src/readout/        the sidecar
 ui/                 the frontend: index.html, styles.css, app.js;
                     render.js draws documents, pages.js the PDF pages,
                     library.js the start screen's shelf,
-                    sidebar.js the contents and page pictures
+                    sidebar.js the contents, page pictures and
+                    bookmarks
 src-tauri/          the Rust shell
 tools/              icon generation, release build
 tests/              pytest suite

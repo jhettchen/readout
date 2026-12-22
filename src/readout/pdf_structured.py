@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pymupdf
 
-from .article import (HEADING, LIST_ITEM, PARAGRAPH, Article, Block, Bookmark, Span,
+from .article import (HEADING, LIST_ITEM, PARAGRAPH, Article, Block, OutlineEntry, Span,
                       _number)
 from .sentences import split_sentences
 from .sources import NoTextError
@@ -387,7 +387,7 @@ def _block(para: _Para, compounds: set[str]) -> Block | None:
     return Block(kind=para.kind, text=text, spans=spans, level=para.level)
 
 
-def _outline(doc: pymupdf.Document, dims: list[tuple[float, float]]) -> list[Bookmark]:
+def _outline(doc: pymupdf.Document, dims: list[tuple[float, float]]) -> list[OutlineEntry]:
     """The document's bookmarks. Call with PDF_LOCK held."""
     try:
         toc = doc.get_toc(simple=False)
@@ -403,7 +403,7 @@ def _outline(doc: pymupdf.Document, dims: list[tuple[float, float]]) -> list[Boo
         y = float(getattr(to, "y", 0) or 0)
         if not 0 < y < dims[page - 1][1]:
             y = 0.0
-        out.append(Bookmark(title, max(level - 1, 0), page - 1, round(y, 1)))
+        out.append(OutlineEntry(title, max(level - 1, 0), page - 1, round(y, 1)))
     return out
 
 

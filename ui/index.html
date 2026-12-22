@@ -24,6 +24,11 @@
         <path d="M3 5h18v14H3zM9 5v14"/>
       </svg>
     </button>
+    <button class="icon" id="btn-mark" title="Bookmark this place (⌘D)" aria-label="Bookmark" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M6 3h12v18l-6-5-6 5z"/>
+      </svg>
+    </button>
     <span class="stripes" data-tauri-drag-region></span>
     <span id="doc-title" data-tauri-drag-region>Readout</span>
     <span class="stripes" data-tauri-drag-region></span>
@@ -82,16 +87,18 @@
     </div>
   </div>
 
-  <!-- Page pictures and table of contents. -->
+  <!-- Page pictures, table of contents and bookmarks. -->
   <nav id="side" aria-label="Sidebar" hidden>
     <div class="side-head">
       <div class="segmented" role="group" aria-label="Sidebar shows">
         <button id="side-pages">Pages</button>
         <button id="side-contents">Contents</button>
+        <button id="side-bookmarks">Bookmarks</button>
       </div>
     </div>
     <div class="side-list thumbs"></div>
     <div class="side-list toc"></div>
+    <div class="side-list bookmarks"></div>
   </nav>
 
   <div id="scroll" tabindex="-1">
