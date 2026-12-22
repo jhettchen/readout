@@ -1,6 +1,6 @@
-"""Logging setup so the menu-bar app reports what it's doing.
+"""Logging setup so the sidecar reports what it's doing.
 
-When launched from a terminal (``./run.sh``), Readout writes timestamped
+When launched from a terminal (``uv run readout-sidecar``), Readout writes timestamped
 log lines to stderr. Set ``READOUT_DEBUG=1`` for verbose chunk-level
 output, and ``READOUT_LOG_FILE=/path/to.log`` to also write to a file.
 """

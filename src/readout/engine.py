@@ -1,6 +1,6 @@
 """Text-to-speech engine abstraction and concrete implementations.
 
-All engines expose the same interface so the menu-bar UI never has to care
+All engines expose the same interface so the interface never has to care
 which backend is active:
 
     ``sample_rate`` -> int (always 24000, so the audio player stays fixed)

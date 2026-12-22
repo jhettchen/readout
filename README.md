@@ -221,7 +221,7 @@ In development the Rust shell falls back to running the sidecar through
 A bundled sidecar always wins when one is present.
 
 ```bash
-uv run pytest                # 250 tests
+uv run pytest                # 251 tests
 uv run readout-sidecar       # run the backend alone; prints port and token
 ```
 

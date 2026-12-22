@@ -748,7 +748,7 @@ async function openFile() {
     multiple: false,
     filters: [{
       name: "Documents",
-      extensions: ["pdf", "epub", "docx", "html", "htm", "md", "markdown", "txt", "text", "rtf"],
+      extensions: ["pdf", "epub", "docx", "html", "htm", "md", "markdown", "txt", "text"],
     }],
   });
   if (path) loadPath(typeof path === "string" ? path : path.path);

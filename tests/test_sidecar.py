@@ -323,3 +323,12 @@ class TestDocumentImages:
         with pytest.raises(urllib.error.HTTPError) as e:
             call(server, path.format(opened["doc_id"]))
         assert e.value.code == 400
+
+
+def test_rtf_is_refused_rather_than_read_as_codes(server, tmp_path):
+    (tmp_path / "n.rtf").write_text(r"{\rtf1\ansi Hello there.}")
+    with pytest.raises(urllib.error.HTTPError) as e:
+        call(server, "/document", {"path": str(tmp_path / "n.rtf")})
+    assert e.value.code == 400
+    assert "RTF" in json.loads(e.value.read())["error"]
+    assert call(server, "/library")[1]["documents"] == []

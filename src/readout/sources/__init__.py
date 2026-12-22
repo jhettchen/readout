@@ -88,6 +88,11 @@ def from_file(path: str | Path) -> Document:
 
         return Document(text=extract_html(path), source=path.name, kind="html", title=path.stem)
 
+    if ext == "rtf":
+        # Read as plain text it would be mostly formatting codes.
+        raise SourceError("Readout cannot open RTF files. Save it as a Word "
+                          "document or plain text first.")
+
     # Everything else: treat as plain text (covers .txt/.md/.rst and friends).
     from .text import extract_text
 

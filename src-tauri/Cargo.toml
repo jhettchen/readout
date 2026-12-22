@@ -1,7 +1,7 @@
 [package]
 name = "readout"
 version = "0.2.0"
-description = "Readout - read anything aloud"
+description = "Read PDFs, EPUBs, Word documents and web articles aloud on macOS"
 authors = ["jhettchen"]
 license = "AGPL-3.0-or-later"
 edition = "2021"
