@@ -266,6 +266,13 @@ export class PageView {
     return page ? Math.min(...page.boxes.map((b) => b.i)) : -1;
   }
 
+  /** Go to the page a sentence opens, or failing that the one it is on. */
+  showSentence(index) {
+    const page = this.pages.find((p) => p.boxes.length && this.firstSentence(p.n) === index)
+      || this.pages.find((p) => p.boxes.some((b) => b.i === index));
+    if (page) this.goTo(page.n);
+  }
+
   /* ---- sentences ---- */
 
   hit(event) {

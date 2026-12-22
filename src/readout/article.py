@@ -90,6 +90,12 @@ class Article:
     doc_id: str = ""  # also the handle for a book's images
     author: str = ""
     chapters: list[Chapter] = field(default_factory=list)
+    # Its entry in the library and the sentence to resume at. Empty and 0 for
+    # pasted text, which is not remembered.
+    library_id: str = ""
+    resume: int = 0
+    heard: bool = False
+    finished: bool = False
 
     @property
     def sentences(self) -> list[Span]:

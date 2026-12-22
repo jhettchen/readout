@@ -62,6 +62,19 @@ does), initials, dotted acronyms, decimals, ellipses, and dialogue — a
 boundary requires what follows to look like a sentence start, which is what
 keeps `"Is that so?" she asked.` together.
 
+## The library
+
+The start screen lists the documents and articles opened before, newest
+first, with a cover, how far you got and how long is left. Opening one goes
+back to that sentence, even if the file has been edited or moved and opened
+again from its new place.
+
+- It keeps paths, not copies. The × on a cover forgets the document and
+  leaves the file alone; articles are fetched again each time.
+- Pasted text, and anything read with the hotkey, is not remembered.
+- It holds the last 200, in `~/Library/Application Support/Readout/`:
+  `library.json` and a `covers` folder. `READOUT_DATA` moves both.
+
 ## Supported formats
 
 | Source | Handled by |
@@ -162,7 +175,7 @@ In development the Rust shell falls back to running the sidecar through
 A bundled sidecar always wins when one is present.
 
 ```bash
-uv run pytest                # 225 tests
+uv run pytest                # 248 tests
 uv run readout-sidecar       # run the backend alone; prints port and token
 ```
 
@@ -173,6 +186,7 @@ src/readout/        the sidecar
   sidecar.py        HTTP API
   sentences.py      sentence splitting
   article.py        the structured document the frontend renders
+  library.py        opened documents, covers and reading positions
   richtext.py       styled text, lists and tables, for EPUB and Word
   pdf_structured.py PDF layout to sentences, and page images
   engine.py         Kokoro / say / Edge
@@ -180,7 +194,8 @@ src/readout/        the sidecar
   sources/          PDF, EPUB, DOCX, HTML, text extraction
   capture.py        clipboard and selection
 ui/                 the frontend: index.html, styles.css, app.js;
-                    render.js draws documents, pages.js the PDF pages
+                    render.js draws documents, pages.js the PDF pages,
+                    library.js the start screen's shelf
 src-tauri/          the Rust shell
 tools/              icon generation, release build
 tests/              pytest suite
@@ -194,5 +209,4 @@ and the speed. The app writes it; editing it by hand works too.
 ## Roadmap
 
 - Word-level highlighting (Edge TTS can report it; Kokoro and `say` cannot)
-- Reading position remembered per document
 - Developer ID signing and notarization

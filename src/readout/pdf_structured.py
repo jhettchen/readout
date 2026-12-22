@@ -438,6 +438,16 @@ class PdfFile:
                 return pix.tobytes("jpeg", jpg_quality=90), "image/jpeg"
             return pix.tobytes("png"), "image/png"
 
+    def cover(self) -> tuple[bytes, str] | None:
+        """The first page, for the library."""
+        with PDF_LOCK:
+            if not self.doc.page_count:
+                return None
+            page = self.doc[0]
+            zoom = 640 / page.rect.width
+            return page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom),
+                                   alpha=False).tobytes("png"), "cover.png"
+
     def close(self) -> None:
         with PDF_LOCK:
             self.doc.close()

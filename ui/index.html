@@ -70,7 +70,15 @@
   <div id="scroll" tabindex="-1">
     <!-- Start screen: paste box and URL field. -->
     <section id="start" class="wrap">
-      <div>
+      <div id="library" hidden>
+        <div class="shelf-head">
+          <h2>Library</h2>
+          <button class="chip" id="library-more" hidden></button>
+        </div>
+        <div id="library-grid"></div>
+      </div>
+
+      <div class="intro">
         <h1>Read anything aloud</h1>
         <p class="sub">Paste text, open a document, or fetch an article.</p>
       </div>

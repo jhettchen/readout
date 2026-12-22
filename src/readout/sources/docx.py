@@ -404,6 +404,10 @@ class DocxFile:
             raise ValueError("No such image in this document")
         return self._assets[name]
 
+    def cover(self) -> None:
+        """Word documents have no cover; the library draws one from the title."""
+        return None
+
     def close(self) -> None:
         self._assets = {}
 

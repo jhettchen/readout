@@ -59,6 +59,7 @@ hiddenimports += [
     "readout.sources.web",
     "readout.web_structured",
     "readout.article",
+    "readout.library",
     "readout.richtext",
     "readout.pdf_structured",
     "readout.sentences",

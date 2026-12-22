@@ -11,6 +11,7 @@
  */
 
 import { PageView } from "./pages.js";
+import { LibraryShelf } from "./library.js";
 import { Pictures, renderBlocks } from "./render.js";
 
 const T = window.__TAURI__;
@@ -169,6 +170,70 @@ const pictures = new Pictures({
   fetchImage: (id) => image(`/image?doc=${article.doc_id}&id=${encodeURIComponent(id)}`),
 });
 
+const shelf = new LibraryShelf({
+  root: $("library"),
+  grid: $("library-grid"),
+  more: $("library-more"),
+  api,
+  fetchImage: image,
+  duration,
+  onOpen: (doc) => load({ library: doc.id }, `Opening ${doc.title}…`),
+  onError: (e) => say(String(e.message || e), { error: true }),
+});
+
+/* ---- keeping your place ------------------------------------------------ */
+/*
+ * The place is the sentence last read or clicked. Until there is one it is
+ * whatever is on screen, so reading a document silently counts too, and goes
+ * on counting the next time it is opened.
+ */
+
+let placed = {}; // what the sidecar has
+let placeTimer = null;
+
+async function sendPlace(next) {
+  if (Object.keys(next).every((k) => next[k] === placed[k])) return;
+  placed = next;
+  try {
+    await api("/library/place", { method: "POST", body: next });
+  } catch { /* the next sentence tries again */ }
+}
+
+/** The place now, or null if there is nothing to save. */
+function currentPlace(finished = false) {
+  if (!article || !article.library_id) return null;
+  const heard = finished || player.state !== "idle" || player.index > 0;
+  // Looking back over something finished does not make it unfinished.
+  if (!heard && placed.finished) return null;
+  return { id: article.library_id, index: heard ? player.index : firstInView(),
+           heard, finished };
+}
+
+function keepPlace({ finished = false, now = false, wait = 300 } = {}) {
+  clearTimeout(placeTimer);
+  const save = () => {
+    const next = currentPlace(finished);
+    return next ? sendPlace(next) : Promise.resolve();
+  };
+  if (now) return save();
+  // Arrowing or scrolling comes in bursts; only where it ends matters.
+  placeTimer = setTimeout(save, wait);
+  return Promise.resolve();
+}
+
+/** Go back to where a document was left, ready to carry on. */
+function resume(doc) {
+  clearTimeout(placeTimer);
+  placed = { id: doc.library_id, index: doc.resume, heard: doc.heard,
+             finished: doc.finished };
+  if (!doc.resume) return;
+  if (!doc.heard) return showAtTop(doc.resume);
+  player.index = doc.resume;
+  setState("paused");
+  highlight(doc.resume, { instant: true });
+  updateTransport();
+}
+
 /** An image from the sidecar. An <img> cannot send the token itself. */
 async function image(path) {
   const res = await api(path, { raw: true });
@@ -176,6 +241,7 @@ async function image(path) {
 }
 
 function render(doc) {
+  keepPlace({ now: true }); // of whatever this replaces
   article = doc;
   spans = doc.blocks.flatMap((b) => b.spans);
   el.article.replaceChildren();
@@ -206,12 +272,15 @@ function render(doc) {
   setView(doc.pages.length ? localStorage.getItem("readout.view") || "page" : "text");
   el.scroll.scrollTo({ top: 0, behavior: "instant" });
   el.scroll.focus({ preventScroll: true });
+  resume(doc);
   updateNow();
   updateTransport();
-  prefetch(0); // start rendering before the user reaches for play
+  prefetch(player.index || doc.resume); // start rendering before the user reaches for play
 }
 
-function showStart() {
+async function showStart() {
+  // Saved first, so the shelf shows the place just left.
+  const saved = keepPlace({ now: true });
   resetPlayer();
   article = null;
   spans = [];
@@ -229,6 +298,9 @@ function showStart() {
   el.btnNew.hidden = true;
   el.docTitle.textContent = "Readout";
   hideStatus();
+  el.scroll.scrollTo({ top: 0, behavior: "instant" });
+  await saved;
+  if (!article) await shelf.refresh();
 }
 
 /* ---- page view -------------------------------------------------------- */
@@ -304,12 +376,20 @@ function readingLine() {
   return top + height * 0.35;
 }
 
-function scrollToTop(node) {
+function scrollToTop(node, margin = 24) {
   el.scroll.scrollTo({
     top: el.scroll.scrollTop + node.getBoundingClientRect().top
-      - el.scroll.getBoundingClientRect().top - 24,
+      - el.scroll.getBoundingClientRect().top - margin,
     behavior: "instant",
   });
+}
+
+/** Put a sentence where firstInView() finds it again, so that opening and
+ *  closing a document over and over does not creep up the page. */
+function showAtTop(index) {
+  if (pages.shown) return pages.showSentence(index);
+  const node = el.article.querySelector(`.s[data-i="${index}"]`);
+  if (node) scrollToTop(node, 6);
 }
 
 function sentenceVisible(index) {
@@ -415,6 +495,10 @@ function initPages() {
       e.stopPropagation();
       el.scroll.focus({ preventScroll: true });
     }
+  });
+
+  el.scroll.addEventListener("scroll", () => {
+    if (article && player.state === "idle" && player.index === 0) keepPlace({ wait: 600 });
   });
 
   let queued = false;
@@ -616,6 +700,7 @@ async function playCurrent({ advancing = false } = {}) {
     player.offset = 0;
     if (player.index + 1 >= article.sentence_count) {
       setState("idle");
+      keepPlace({ finished: true, now: true });
       player.index = 0;
       highlight(-1);
       say("Finished.");
@@ -705,21 +790,22 @@ const sentenceNodes = (index) => [...el.article.querySelectorAll(`.s[data-i="${i
 /** Mark a sentence and bring it into view. When the voice merely `advancing`
  *  finds you have scrolled off to look at something else, the page stays put
  *  and offers a way back instead of pulling you along. */
-function highlight(index, { advancing = false } = {}) {
+function highlight(index, { advancing = false, instant = false } = {}) {
   const following = !advancing || !activeNodes.length || sentenceVisible(index - 1);
   for (const n of activeNodes) n.classList.remove("active");
   activeNodes = index < 0 ? [] : sentenceNodes(index);
   for (const n of activeNodes) n.classList.add("active");
   pages.mark(index);
-  if (following && index >= 0) reveal(index);
+  if (following && index >= 0) reveal(index, !instant);
+  if (index >= 0 && !instant) keepPlace();
   updateNow();
   updatePagebar();
 }
 
 /** Bring a sentence into the comfortable middle of the window, rather than
  *  letting it ride the bottom edge above the player bar. */
-function reveal(index) {
-  if (pages.shown) return pages.reveal(index);
+function reveal(index, smooth = true) {
+  if (pages.shown) return pages.reveal(index, smooth);
   const all = sentenceNodes(index);
   if (!all.length) return;
   const { top, bottom, height } = el.scroll.getBoundingClientRect();
@@ -728,7 +814,7 @@ function reveal(index) {
   if (first.top >= top + 24 && last.bottom <= bottom - 80) return;
   const delta = first.top - top - height * 0.3;
   el.scroll.scrollBy({
-    top: delta, behavior: Math.abs(delta) > 2 * height ? "instant" : "smooth",
+    top: delta, behavior: smooth && Math.abs(delta) <= 2 * height ? "smooth" : "instant",
   });
 }
 
@@ -1004,7 +1090,7 @@ async function boot() {
   initEvents();
   try {
     sidecar = await invoke("sidecar_info");
-    await loadEngines();
+    await Promise.all([loadEngines(), shelf.refresh()]);
     initDragDrop();
     const hk = await invoke("hotkey_status");
     if (!hk.registered) {

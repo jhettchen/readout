@@ -128,13 +128,23 @@ class _Package:
         self.author = ", ".join(dict.fromkeys(
             c for c in meta("creator") if not c.lower().startswith("unknown")))
 
+        # Older books name their cover in a <meta>, newer ones in the manifest.
+        named = {el.get("content") for el in _find(opf, "meta")
+                 if el.get("name") == "cover"}
+        self.cover = ""
+
         items: dict[str, tuple[str, str]] = {}
         nav = ncx = None
         for el in _find(opf, "item"):
             name, _ = _resolve(opf_name, el.get("href") or "")
             kind = (el.get("media-type") or "").lower()
             items[el.get("id") or name] = (name, kind)
-            if "nav" in (el.get("properties") or "").split():
+            properties = (el.get("properties") or "").split()
+            if kind.startswith("image/") and (
+                    "cover-image" in properties
+                    or not self.cover and el.get("id") in named):
+                self.cover = name
+            if "nav" in properties:
                 nav = name
             elif kind == "application/x-dtbncx+xml":
                 ncx = name
@@ -556,6 +566,7 @@ class EpubFile:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path).expanduser()
         self._package = _Package(self.path)
+        self._opening_picture = ""
 
     def article(self) -> Article:
         book = self._package
@@ -565,6 +576,7 @@ class EpubFile:
             if name != book.nav:
                 reader.page(name)
         blocks = reader.blocks
+        self._opening_picture = blocks[0].image if blocks else ""
         if not any(b.spans for b in blocks):
             raise NoTextError(f"No extractable text in {self.path.name}")
         chapters = _chapters(reader, book.toc)
@@ -574,6 +586,13 @@ class EpubFile:
         return Article(title=book.title or self.path.stem, source=self.path.name,
                        kind="epub", blocks=_number(blocks), author=book.author,
                        chapters=chapters)
+
+    def cover(self) -> tuple[bytes, str] | None:
+        """The cover as (image, file name): the one the book names, or a
+        picture on its opening page."""
+        name = self._package.cover or self._opening_picture
+        data = self._package.read(name) if name else None
+        return (data, name) if data else None
 
     def asset(self, name: str) -> tuple[bytes, str]:
         kind = image_type(name)

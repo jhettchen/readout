@@ -13,7 +13,7 @@ from readout.sources.epub import EpubFile
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + struct.pack(">II", 40, 30)
 
 
-def book(tmp_path, pages, toc=(), css="", extra=None, creator="Ada Quay", nav=False):
+def book(tmp_path, pages, toc=(), css="", extra=None, creator="Ada Quay", nav=False, meta=""):
     """pages: {file name: body html}; toc: [(title, href)]."""
     path = tmp_path / "b.epub"
     kinds = {n: "application/xhtml+xml" for n in pages}
@@ -27,8 +27,9 @@ def book(tmp_path, pages, toc=(), css="", extra=None, creator="Ada Quay", nav=Fa
         z.writestr("META-INF/container.xml",
                    '<container><rootfiles><rootfile full-path="O/b.opf"/></rootfiles></container>')
         z.writestr("O/b.opf", f"""<package xmlns:dc="http://purl.org/dc/elements/1.1/">
-            <metadata><dc:title>The Book</dc:title><dc:creator>{creator}</dc:creator></metadata>
-            <manifest>{manifest}<item id="gone" href="gone.xhtml" media-type="application/xhtml+xml"/>
+            <metadata><dc:title>The Book</dc:title><dc:creator>{creator}</dc:creator>{meta}</metadata>
+            <manifest>{manifest}<item id="pic" href="img/p.png" media-type="image/png"/>
+            <item id="gone" href="gone.xhtml" media-type="application/xhtml+xml"/>
             </manifest><spine>{spine}<itemref idref="gone"/></spine></package>""")
         z.writestr("O/toc.ncx", "<ncx><navMap>" + "".join(
             f"<navPoint><navLabel><text>{t}</text></navLabel><content src='{h}'/></navPoint>"
@@ -160,3 +161,16 @@ def test_obfuscated_fonts_are_not_copy_protection(tmp_path):
 def test_book_without_text_is_reported(tmp_path):
     with pytest.raises(NoTextError):
         one(tmp_path, '<img src="img/p.png"/>')
+
+
+def test_cover_is_the_one_the_book_names_or_its_opening_picture(tmp_path):
+    opened = book(tmp_path, {"c.xhtml": '<img src="img/p.png"/><p>Text here.</p>'})
+    opened.article()
+    assert opened.cover() == (PNG, "O/img/p.png")
+    named = book(tmp_path, {"c.xhtml": "<p>Text here.</p>"},
+                 meta='<meta name="cover" content="pic"/>')
+    named.article()
+    assert named.cover() == (PNG, "O/img/p.png")
+    plain = book(tmp_path, {"c.xhtml": "<p>Text here.</p>"})
+    plain.article()
+    assert plain.cover() is None

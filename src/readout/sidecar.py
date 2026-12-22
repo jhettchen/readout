@@ -35,6 +35,7 @@ import numpy as np
 from . import config
 from .capture import capture_selection
 from .article import Article, from_document, from_text, from_trafilatura_xml
+from .library import Library, shrink
 from .engine import ENGINE_LABELS, ENGINE_REGISTRY, SAMPLE_RATE
 from .log import setup_logging
 from . import models
@@ -209,6 +210,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("That document has no pages")
                 image, kind = pdf.render(int(q.get("n", 0)), int(q.get("w", 1200)))
                 return self._send(200, image, kind)
+            if route.path == "/library":
+                return self._json(200, {"documents": self.server.library.list()})
+            if route.path == "/cover":
+                eid = (parse_qs(route.query).get("id") or [""])[0]
+                return self._send(200, self.server.library.cover(eid), "image/jpeg")
             if route.path == "/image":
                 q = {k: v[0] for k, v in parse_qs(route.query).items()}
                 book = self.server.documents.get(q.get("doc", ""))
@@ -246,6 +252,15 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body()
             if route.path == "/document":
                 return self._json(200, self._document(body).to_dict())
+            if route.path == "/library/place":
+                self.server.library.keep_place(
+                    str(body.get("id", "")), int(body.get("index", 0)),
+                    finished=bool(body.get("finished", False)),
+                    heard=bool(body.get("heard", True)))
+                return self._json(200, {"ok": True})
+            if route.path == "/library/remove":
+                self.server.library.remove(str(body.get("id", "")))
+                return self._json(200, {"ok": True})
             if route.path == "/synthesize":
                 return self._synthesize(body)
             if route.path == "/models/download":
@@ -273,30 +288,43 @@ class Handler(BaseHTTPRequestHandler):
     # -- handlers ------------------------------------------------------
     def _document(self, body: dict) -> Article:
         """Turn text, a file path, or a URL into a structured article."""
+        if body.get("library"):
+            source = self.server.library.source_of(str(body["library"]))
+            return self._document({"url" if "://" in source else "path": source})
         if body.get("url"):
-            xml, title = structured_from_url(str(body["url"]))
-            return from_trafilatura_xml(xml, source=str(body["url"]), title=title)
+            url = str(body["url"])
+            xml, title = structured_from_url(url)
+            return self._remember(url, from_trafilatura_xml(xml, source=url, title=title))
         if body.get("path"):
             path = str(body["path"])
             if path.lower().endswith((".html", ".htm")):
                 xml, title = structured_from_html_file(path)
-                return from_trafilatura_xml(xml, source=path, title=title)
+                return self._remember(
+                    path, from_trafilatura_xml(xml, source=path, title=title))
             for ending, reader in ((".pdf", PdfFile), (".epub", EpubFile),
                                    (".docx", DocxFile)):
                 if path.lower().endswith(ending):
-                    return self._open(reader(path))
-            return from_document(from_file(path))
+                    return self._open(path, reader(path))
+            return self._remember(path, from_document(from_file(path)))
         if body.get("text"):
             return from_text(str(body["text"]), source="Pasted text", kind="text")
         raise ValueError("Provide one of: text, path, url")
 
-    def _open(self, opened: PdfFile | EpubFile | DocxFile) -> Article:
+    def _open(self, path: str, opened: PdfFile | EpubFile | DocxFile) -> Article:
         try:
             article = opened.article()
+            picture = opened.cover()
         except Exception:
             opened.close()
             raise
         article.doc_id = self.server.documents.add(opened)
+        return self._remember(path, article, shrink(*picture) if picture else None)
+
+    def _remember(self, source: str, article: Article,
+                  cover: bytes | None = None) -> Article:
+        entry = self.server.library.opened(source, article, cover)
+        article.library_id, article.resume = entry.id, entry.index
+        article.heard, article.finished = entry.heard, entry.finished
         return article
 
     def _synthesize(self, body: dict) -> None:
@@ -334,6 +362,7 @@ class Sidecar(ThreadingHTTPServer):
         self.token = token or secrets.token_urlsafe(32)
         self.engines = EngineCache()
         self.documents = OpenDocuments()
+        self.library = Library()
 
     @property
     def port(self) -> int:
