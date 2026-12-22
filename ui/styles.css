@@ -46,9 +46,25 @@
   --radius-btn: 9px;
 }
 
-/* Classic Mac OS had no dark mode. Inverting the single bit is the honest
-   way to provide one: the same drawing, in reverse video. */
-:root[data-theme="dark"] {
+/* ---- colour schemes ---------------------------------------------------
+ *
+ * Every scheme sets the same ten tokens, so nothing downstream knows which
+ * one is running. Two of them matter beyond colour:
+ *
+ * --surface is the page the article sits on, and --bg is the chrome around
+ * it. In most schemes they are the same value and the window reads as one
+ * sheet; Platinum is the exception, where grey chrome frames a white page,
+ * as Mac OS 8 did.
+ *
+ * --highlight and --highlight-text are the read sentence. The one-bit
+ * schemes have no choice but to reverse it out. The paper schemes have a
+ * colour to spend, so they mark it the way a highlighter would, which is
+ * considerably easier to sit with over a long article.
+ */
+
+/* Black on white, reversed. Classic Mac OS had no dark mode; inverting the
+   single bit is the honest way to provide one. */
+:root[data-theme="reverse"] {
   --bg: #000000;
   --surface: #000000;
   --text: #ffffff;
@@ -59,6 +75,93 @@
   --hover-fill: #2a2a2c;
   --play-bg: #000000;
   --play-fg: #ffffff;
+}
+
+/* Mac OS 8. The only scheme with a true accent, so it is the only one whose
+   selection is a colour rather than an inversion. */
+:root[data-theme="platinum"] {
+  --bg: #dcdcdc;
+  --surface: #ffffff;
+  --text: #000000;
+  --text-muted: #525252;
+  --border: #7a7a7a;
+  --highlight: #2f5fc4;
+  --highlight-text: #ffffff;
+  --hover-fill: #c6c6c6;
+  --play-bg: #ffffff;
+  --play-fg: #000000;
+}
+
+/* Warm paper and brown ink: the easiest of the set to read for an hour. */
+:root[data-theme="sepia"] {
+  --bg: #efe4ca;
+  --surface: #f7eeda;
+  --text: #3a2f1c;
+  --text-muted: #766345;
+  --border: #bda987;
+  --highlight: #e3c782;
+  --highlight-text: #3a2f1c;
+  --hover-fill: #e6d9bb;
+  --play-bg: #f7eeda;
+  --play-fg: #3a2f1c;
+}
+
+/* Sepia with the warmth swung from brown to green -- pale sage paper,
+   deep forest ink, lichen for the marked sentence. */
+:root[data-theme="forest"] {
+  --bg: #e4e9d0;
+  --surface: #eef1de;
+  --text: #273422;
+  --text-muted: #5b6a49;
+  --border: #a7b48c;
+  --highlight: #c3d398;
+  --highlight-text: #1e2a18;
+  --hover-fill: #d6dcbe;
+  --play-bg: #eef1de;
+  --play-fg: #273422;
+}
+
+/* P1 phosphor on a dead screen. */
+:root[data-theme="green"] {
+  --bg: #0a140e;
+  --surface: #0a140e;
+  --text: #74e68c;
+  --text-muted: #3f8456;
+  --border: #1f4a33;
+  --highlight: #74e68c;
+  --highlight-text: #0a140e;
+  --hover-fill: #14281c;
+  --play-bg: #0a140e;
+  --play-fg: #74e68c;
+}
+
+/* The amber terminal. */
+:root[data-theme="amber"] {
+  --bg: #140e05;
+  --surface: #140e05;
+  --text: #ffb648;
+  --text-muted: #96692a;
+  --border: #3b2a11;
+  --highlight: #ffb648;
+  --highlight-text: #140e05;
+  --hover-fill: #241a0a;
+  --play-bg: #140e05;
+  --play-fg: #ffb648;
+}
+
+/* The Game Boy's four tones. Secondary text is darkened off the authentic
+   #306230, which sits at about 3:1 on this ground -- too thin to read. */
+:root[data-theme="dmg"] {
+  --bg: #9bbc0f;
+  --surface: #9bbc0f;
+  --text: #0f380f;
+  --text-muted: #27501b;
+  --border: #0f380f;
+  --highlight: #0f380f;
+  --highlight-text: #9bbc0f;
+  --hover-fill: #8aa80e;
+  --play-bg: #9bbc0f;
+  --play-fg: #0f380f;
 }
 
 * { box-sizing: border-box; }
@@ -177,6 +280,7 @@ button.icon svg { width: 16px; height: 16px; }
 #scroll {
   position: absolute;
   inset: 0;
+  background: var(--surface);
   overflow-y: auto;
   padding-top: 40px;
   scroll-behavior: smooth;
@@ -491,6 +595,11 @@ select:focus { outline: 2px solid var(--text); outline-offset: 1px; }
   font-weight: 700;
   color: var(--text);
   background: var(--bg);
+}
+
+select#scheme {
+  flex: none;
+  max-width: 116px;
 }
 
 /* A labelled control, because an icon alone cannot say where it goes. */

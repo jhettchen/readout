@@ -29,7 +29,7 @@ const el = {
   btnOpen: $("btn-open"),
   btnClip: $("btn-clip"),
   btnNew: $("btn-new"),
-  btnTheme: $("btn-theme"),
+  scheme: $("scheme"),
   player: $("player"),
   status: $("status"),
   drop: $("drop"),
@@ -85,18 +85,30 @@ function hideStatus() {
   el.status.classList.remove("show");
 }
 
-/* ---- theme ------------------------------------------------------------ */
+/* ---- colour schemes --------------------------------------------------- */
 
-const SUN = "M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4";
-const MOON = "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z";
+/* Order is deliberate: the two one-bit schemes first, then the ones that are
+   comfortable to read for an hour, then the ones that are a mood. */
+const SCHEMES = [
+  ["bw", "Black & white"],
+  ["reverse", "Reverse"],
+  ["platinum", "Platinum"],
+  ["sepia", "Sepia"],
+  ["forest", "Forest"],
+  ["green", "Green screen"],
+  ["amber", "Amber"],
+  ["dmg", "Game Boy"],
+];
 
-function applyTheme(theme) {
-  document.documentElement.dataset.theme = theme;
-  $("icon-theme").innerHTML = `<path d="${theme === "dark" ? SUN : MOON}" />`;
-  el.btnTheme.title = theme === "dark" ? "Switch to light" : "Switch to dark";
+const SCHEME_IDS = new Set(SCHEMES.map(([id]) => id));
+
+function applyTheme(scheme) {
+  if (!SCHEME_IDS.has(scheme)) scheme = "bw";
+  document.documentElement.dataset.theme = scheme;
+  if (el.scheme.value !== scheme) el.scheme.value = scheme;
 
   // The frameless title bar is painted by the window, not by CSS, so it has
-  // to be told the colour separately or it stays dark in light mode.
+  // to be told the colour separately or it keeps the previous scheme's.
   const hex = getComputedStyle(document.documentElement)
     .getPropertyValue("--bg").trim();
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
@@ -108,17 +120,24 @@ function applyTheme(theme) {
 }
 
 function initTheme() {
+  el.scheme.innerHTML = SCHEMES
+    .map(([id, label]) => `<option value="${id}">${label}</option>`)
+    .join("");
+
   const saved = localStorage.getItem("readout.theme");
   const system = matchMedia("(prefers-color-scheme: dark)");
-  applyTheme(saved || (system.matches ? "dark" : "light"));
-  // Follow the system until the user picks a side themselves.
+  // Before the user has chosen, the two one-bit schemes stand in for light
+  // and dark; once they choose, the system stops having an opinion.
+  applyTheme(saved || (system.matches ? "reverse" : "bw"));
   system.addEventListener("change", (e) => {
-    if (!localStorage.getItem("readout.theme")) applyTheme(e.matches ? "dark" : "light");
+    if (!localStorage.getItem("readout.theme")) {
+      applyTheme(e.matches ? "reverse" : "bw");
+    }
   });
-  el.btnTheme.addEventListener("click", () => {
-    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-    localStorage.setItem("readout.theme", next);
-    applyTheme(next);
+
+  el.scheme.addEventListener("change", () => {
+    localStorage.setItem("readout.theme", el.scheme.value);
+    applyTheme(el.scheme.value);
   });
 }
 
