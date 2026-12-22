@@ -7,6 +7,11 @@ which backend is active:
     ``list_voices()`` -> list[str]
     ``async stream(text, voice, speed, lang, cancel_event)``
         yields ``(samples, sample_rate)`` numpy float32 mono chunks
+    ``read(sentences, voice, speed, urgent)``
+        returns the samples of a passage and when each sentence starts in it
+
+Engines that can say when each word falls read a passage in one go, so the
+voice carries over from one sentence to the next. ``whole_passages`` says which.
 
 Engines:
     * ``KokoroEngine``  — local, ONNX, near real-time, true streaming.
@@ -17,6 +22,7 @@ Engines:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import re
@@ -61,6 +67,8 @@ class Engine:
 
     id = "base"
     name = "Base"
+    # Whether read() speaks a passage in one breath, or only joins sentences.
+    whole_passages = False
 
     def __init__(self) -> None:
         self.sample_rate = SAMPLE_RATE
@@ -83,6 +91,83 @@ class Engine:
     ) -> AsyncGenerator[tuple[np.ndarray, int], None]:  # pragma: no cover - abstract
         raise NotImplementedError
 
+    def read(self, sentences: list[str], voice: str, speed: float,
+             urgent: bool = False) -> tuple[np.ndarray, list[float]]:
+        """Speak a passage: its samples, and the second each sentence starts.
+
+        Somebody is waiting to hear an urgent one. It may cut short whatever
+        else is being read, which then raises Interrupted.
+        """
+        return read_one_by_one(self, sentences, voice, speed)
+
+
+def read_one_by_one(engine, sentences: list[str], voice: str,
+                    speed: float) -> tuple[np.ndarray, list[float]]:
+    """A passage from an engine that only knows how to speak one text."""
+
+    async def run() -> tuple[np.ndarray, list[float]]:
+        parts: list[np.ndarray] = []
+        starts, size = [], 0
+        for sentence in sentences:
+            starts.append(size / engine.sample_rate)
+            gen = engine.stream(sentence, voice, speed)
+            try:
+                async for chunk, _ in gen:
+                    parts.append(np.asarray(chunk, dtype=np.float32).reshape(-1))
+                    size += parts[-1].size
+            finally:
+                await gen.aclose()
+        return (np.concatenate(parts) if parts else np.zeros(0, np.float32)), starts
+
+    return asyncio.run(run())
+
+
+class Interrupted(Exception):
+    """A passage was given up for a more urgent one."""
+
+
+class _Interruptible:
+    """An onnxruntime session whose work can be stopped from another thread.
+
+    Kokoro takes the whole processor. Passages prepared in advance would
+    otherwise hold up the sentence somebody has just clicked.
+    """
+
+    def __init__(self, session) -> None:
+        self._session = session
+        self._here = threading.local()  # each request has a thread of its own
+        self._running: set = set()
+        self._lock = threading.Lock()
+
+    def __getattr__(self, name: str):
+        return getattr(self._session, name)
+
+    def run(self, outputs, inputs):
+        return self._session.run(outputs, inputs, getattr(self._here, "options", None))
+
+    def interrupt(self) -> None:
+        with self._lock:
+            for options in self._running:
+                options.terminate = True
+
+    @contextlib.contextmanager
+    def work(self):
+        import onnxruntime
+
+        options = self._here.options = onnxruntime.RunOptions()
+        with self._lock:
+            self._running.add(options)
+        try:
+            yield
+        except Exception as e:
+            if options.terminate:
+                raise Interrupted("Gave way to another passage") from e
+            raise
+        finally:
+            self._here.options = None
+            with self._lock:
+                self._running.discard(options)
+
 
 class KokoroEngine(Engine):
     """Thin wrapper around kokoro-onnx exposing only what the app needs."""
@@ -96,12 +181,46 @@ class KokoroEngine(Engine):
 
         log.info("Loading Kokoro model: %s", model_path)
         self._kokoro = Kokoro(model_path, voices_path)
+        self._kokoro.sess = self._session = _Interruptible(self._kokoro.sess)
         log.info("Kokoro model loaded")
 
     def list_voices(self) -> list[str]:
         voices = self._kokoro.get_voices()
         log.info("Available voices: %d", len(voices))
         return voices
+
+    @property
+    def whole_passages(self) -> bool:
+        # Older exports of the model do not report how long each sound lasts.
+        return self._kokoro.has_timings
+
+    def read(self, sentences: list[str], voice: str, speed: float,
+             urgent: bool = False) -> tuple[np.ndarray, list[float]]:
+        if not self.whole_passages:
+            return super().read(sentences, voice, speed)
+        if urgent:
+            self._session.interrupt()
+        tokenizer = self._kokoro.tokenizer
+        # Sounds come back timed one by one, so knowing how many each sentence
+        # has says where the next one starts.
+        sounds = [" ".join(tokenizer.known(tokenizer.phonemize(s, "en-us")).split())
+                  for s in sentences]
+        passage = " ".join(s for s in sounds if s)
+        if not passage:
+            return np.zeros(0, np.float32), [0.0] * len(sentences)
+        log.info("Reading %d sentences, %d sounds (voice=%s, speed=%s)",
+                 len(sentences), len(passage), voice, speed)
+        # Read in overlapping stretches rather than separate ones, so that the
+        # voice does not start afresh in the middle of a long passage.
+        with self._session.work():
+            samples, rate, timed = self._kokoro.create_timed(
+                passage, voice, speed, is_phonemes=True, continuous=True)
+        starts, at = [], 0
+        for s in sounds:
+            starts.append(timed[at].start if at < len(timed) else samples.size / rate)
+            at += len(s) + 1 if s else 0
+        starts[0] = 0.0
+        return samples, starts
 
     async def stream(
         self,
@@ -217,9 +336,33 @@ class EdgeTTSEngine(Engine):
 
     id = "edge"
     name = "Edge (online)"
+    whole_passages = True
 
     def list_voices(self) -> list[str]:
         return list(EDGE_VOICES)
+
+    def read(self, sentences: list[str], voice: str, speed: float,
+             urgent: bool = False) -> tuple[np.ndarray, list[float]]:
+        import edge_tts
+
+        log.info("Edge TTS (%s): %d sentences", voice, len(sentences))
+        mp3 = bytearray()
+        words: list[tuple[str, float]] = []  # and the second each is said
+
+        async def fetch() -> None:
+            comm = edge_tts.Communicate(" ".join(sentences), voice=voice,
+                                        rate=_edge_rate(speed), boundary="WordBoundary")
+            async for chunk in comm.stream():
+                if chunk["type"] == "audio":
+                    mp3.extend(chunk["data"])
+                elif chunk["type"] == "WordBoundary":
+                    words.append((chunk["text"], chunk["offset"] / 1e7))
+
+        asyncio.run(fetch())
+        if not mp3:
+            raise RuntimeError("Edge TTS returned no audio")
+        samples = _decode_mp3(bytes(mp3), self.sample_rate)
+        return samples, sentence_starts(sentences, words, samples.size / self.sample_rate)
 
     async def stream(
         self,
@@ -231,9 +374,7 @@ class EdgeTTSEngine(Engine):
     ) -> AsyncGenerator[tuple[np.ndarray, int], None]:
         import edge_tts  # local import; only needed for the cloud engine
 
-        pct = int(round((speed - 1.0) * 100))
-        pct = max(-90, min(pct, 300))
-        rate = f"{pct:+d}%"
+        rate = _edge_rate(speed)
         log.info("Edge TTS (%s): %d chars, rate=%s", voice, len(text), rate)
         comm = edge_tts.Communicate(text, voice=voice, rate=rate)
         mp3 = bytearray()
@@ -253,6 +394,37 @@ class EdgeTTSEngine(Engine):
                 samples, self.sample_rate, self.sample_rate
             ):
                 yield chunk, out_sr
+
+
+def _edge_rate(speed: float) -> str:
+    pct = int(round((speed - 1.0) * 100))
+    return f"{max(-90, min(pct, 300)):+d}%"
+
+
+def sentence_starts(sentences: list[str], words: list[tuple[str, float]],
+                    length: float) -> list[float]:
+    """When each sentence starts, from when each word of the passage is said.
+
+    The words are looked up in the text in order. One that is not there, such
+    as a number the service has written out, is passed over.
+    """
+    text = " ".join(sentences)
+    said: list[tuple[int, float]] = []  # (offset in the text, seconds)
+    at = 0
+    for word, when in words:
+        found = text.find(word, at)
+        # A match far ahead is another instance of a word that was missed.
+        if word and 0 <= found <= at + 80:
+            said.append((found, when))
+            at = found + len(word)
+
+    starts, begins = [], 0
+    for s in sentences:
+        starts.append(next((when for where, when in said if where >= begins), length))
+        begins += len(s) + 1
+    if starts:
+        starts[0] = 0.0
+    return starts
 
 
 def _read_audio_file(path: str):

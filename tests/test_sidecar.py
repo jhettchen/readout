@@ -17,15 +17,15 @@ import numpy as np
 import pymupdf
 import pytest
 
+from readout.engine import Engine, Interrupted
 from readout.sidecar import Sidecar, _wav_bytes
 
 
-class StubEngine:
+class StubEngine(Engine):
     """Yields a constant tone, so duration is predictable."""
 
-    sample_rate = 24000
-
     def __init__(self, seconds: float = 0.5):
+        super().__init__()
         self.seconds = seconds
         self.calls: list[tuple] = []
 
@@ -150,7 +150,7 @@ class TestDocument:
 class TestSynthesize:
     def test_returns_playable_wav(self, server):
         r, body = call(server, "/synthesize",
-                       {"text": "Hello there.", "engine": "edge", "voice": "v"},
+                       {"sentences": ["Hello there."], "engine": "edge", "voice": "v"},
                        raw=True)
         assert r.headers["Content-Type"] == "audio/wav"
         with wave.open(io.BytesIO(body)) as w:
@@ -161,30 +161,51 @@ class TestSynthesize:
 
     def test_reports_duration_for_highlight_timing(self, server):
         r, _ = call(server, "/synthesize",
-                    {"text": "Hello.", "engine": "edge", "voice": "v"}, raw=True)
+                    {"sentences": ["Hello."], "engine": "edge", "voice": "v"}, raw=True)
         assert float(r.headers["X-Readout-Duration"]) == pytest.approx(0.5, abs=0.01)
 
-    def test_echoes_the_sentence_index(self, server):
-        r, _ = call(server, "/synthesize",
-                    {"text": "Hi.", "engine": "edge", "voice": "v", "index": 7},
-                    raw=True)
-        assert r.headers["X-Readout-Index"] == "7"
+    def test_says_when_each_sentence_starts(self, server):
+        r, body = call(server, "/synthesize",
+                       {"sentences": ["One.", "Two.", "Three."], "engine": "edge",
+                        "voice": "v"}, raw=True)
+        assert r.headers["X-Readout-Starts"] == "0.000,0.500,1.000"
+        with wave.open(io.BytesIO(body)) as w:
+            assert w.getnframes() == 36000
+
+    @pytest.mark.parametrize("sentences", [None, [], "Hi.", ["Hi.", ""]])
+    def test_needs_a_list_of_sentences(self, server, sentences):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call(server, "/synthesize", {"sentences": sentences, "engine": "edge"})
+        assert e.value.code == 400
+
+    def test_an_interrupted_passage_is_409(self, server, monkeypatch):
+        def read(sentences, voice, speed, urgent):
+            assert urgent is False
+            raise Interrupted("Gave way")
+        monkeypatch.setattr(server.stub, "read", read)
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call(server, "/synthesize", {"sentences": ["Hi."], "engine": "edge"})
+        assert e.value.code == 409
+
+    def test_voices_say_whether_passages_are_read_whole(self, server):
+        _, body = call(server, "/voices?engine=edge")
+        assert body["whole_passages"] is False
 
     def test_passes_voice_and_speed_through(self, server):
         call(server, "/synthesize",
-             {"text": "Hi.", "engine": "edge", "voice": "picked", "speed": 1.5},
+             {"sentences": ["Hi."], "engine": "edge", "voice": "picked", "speed": 1.5},
              raw=True)
         assert server.stub.calls[-1] == ("Hi.", "picked", 1.5)
 
     def test_empty_text_is_400(self, server):
         with pytest.raises(urllib.error.HTTPError) as e:
-            call(server, "/synthesize", {"text": "   ", "engine": "edge"})
+            call(server, "/synthesize", {"sentences": ["   "], "engine": "edge"})
         assert e.value.code == 400
 
     def test_bad_speed_is_400(self, server):
         with pytest.raises(urllib.error.HTTPError) as e:
             call(server, "/synthesize",
-                 {"text": "Hi.", "engine": "edge", "speed": "fast"})
+                 {"sentences": ["Hi."], "engine": "edge", "speed": "fast"})
         assert e.value.code == 400
 
 

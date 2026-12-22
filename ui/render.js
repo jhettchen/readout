@@ -6,7 +6,8 @@
  * can bring markup of its own.
  *
  * A sentence is one or more `.s` spans sharing a data-i. Usually it is one;
- * a sentence that is a whole table row has a piece in every cell.
+ * a sentence that is a whole table row has a piece in every cell, and one cut
+ * in two by a footnote has a piece on either side.
  */
 
 const TAG = {
@@ -43,7 +44,10 @@ function styled(parent, block, from, to) {
  *  clicked, and leaving what lies between sentences as plain text. */
 function fill(parent, block, from, to) {
   let cursor = from;
-  for (const span of block.spans) {
+  // The rest of a sentence from before a footnote lights up along with it.
+  const [start, end, index] = block.carry;
+  const carried = block.carry.length ? [{ start, end, index }] : [];
+  for (const span of [...carried, ...block.spans]) {
     const a = Math.max(span.start, from);
     const b = Math.min(span.end, to);
     if (a >= b) continue;

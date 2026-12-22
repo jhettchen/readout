@@ -4,14 +4,11 @@
  * Tauri HTTP plugin rather than the WebView's own fetch: WKWebView's App
  * Transport Security refuses plain HTTP even to 127.0.0.1, and the plugin's
  * permission is scoped to loopback, so page code cannot reach anything else.
- *
- * Phase 3 covers loading and rendering. The player bar is built here but
- * its audio arrives in phase 4; every sentence is already wrapped in a span
- * carrying its index, which is the handle the highlight will use.
  */
 
 import { PageView } from "./pages.js";
 import { LibraryShelf } from "./library.js";
+import { Passages } from "./passages.js";
 import { Pictures, renderBlocks } from "./render.js";
 import { Sidebar } from "./sidebar.js";
 
@@ -77,7 +74,7 @@ async function api(path, { method = "GET", body, raw = false } = {}) {
       const j = await res.json();
       if (j && j.error) message = j.error;
     } catch { /* not JSON; keep the status line */ }
-    throw new Error(message);
+    throw Object.assign(new Error(message), { status: res.status });
   }
   return raw ? res : res.json();
 }
@@ -270,6 +267,7 @@ function render(doc) {
   el.scroll.classList.add("has-player");
   el.btnNew.hidden = false;
   resetPlayer();
+  passages.open(doc.blocks);
   if (doc.pages.length) pages.open(doc, spans);
   else pages.close();
   sideUseful = side.open({
@@ -286,13 +284,15 @@ function render(doc) {
   resume(doc);
   updateNow();
   updateTransport();
-  prefetch(player.index || doc.resume); // start rendering before the user reaches for play
+  // Start rendering before the user reaches for play.
+  if (spans.length) passages.need(passages.at(player.index || doc.resume)).catch(() => {});
 }
 
 async function showStart() {
   // Saved first, so the shelf shows the place just left.
   const saved = keepPlace({ now: true });
   resetPlayer();
+  passages.open([]);
   article = null;
   spans = [];
   nodes = [];
@@ -876,81 +876,52 @@ async function readClipboard() {
 
 /* ---- player ----------------------------------------------------------- */
 /*
- * Audio is synthesized one sentence at a time and played through Web Audio.
- * That is what makes the highlight exact on every engine: Kokoro and `say`
- * report no timing data at all, so with a whole-document render the UI would
- * be guessing where the voice is. Here the sentence being played *is* the
- * sentence being highlighted -- no timing math, nothing to drift.
- *
- * It also makes skip and click-to-read-here land on sentence boundaries,
- * rather than the 200 ms audio chunks the old player could seek by.
+ * Audio comes a passage at a time (see passages.js) and is played through Web
+ * Audio. Each passage says when its sentences start, so the highlight follows
+ * the clock, and moving to a sentence starts partway into its passage.
  */
 
 const PLAY_ICON = "M7 4l13 8-13 8z";
 const PAUSE_ICON = "M6 4h4v16H6zM14 4h4v16h-4z";
-const PREFETCH = 3;
 
 /* Sentence counters are zero-padded to the width of the total, so the
    readout keeps its width as the index climbs instead of nudging the
    controls beside it. */
-const pad = (n) => String(n).padStart(3, "0"); // sentences rendered ahead, so playback stays gapless
+const pad = (n) => String(n).padStart(3, "0");
+
+const PARAGRAPH_PAUSE = 0.35; // seconds, on top of what the voice leaves
+const LEAD = 0.04; // seconds before a sentence that starting at it begins
 
 let audio = null;
 const player = {
   state: "idle", // idle | playing | paused
   index: 0,
   source: null,
-  startedAt: 0, // audio-clock time the current sentence began
-  offset: 0, // seconds into the current sentence, for resume
-  cache: new Map(), // index -> AudioBuffer
-  inflight: new Map(), // index -> Promise<AudioBuffer>
+  passage: null, // the one being heard; null while the next is awaited
+  startedAt: 0, // audio-clock time its first sentence began, or would have
+  offset: null, // seconds into it to resume from; null for the sentence's start
   epoch: 0, // bumped to orphan callbacks from superseded playback
 };
+
+const passages = new Passages(async (sentences, urgent) => {
+  const res = await api("/synthesize", {
+    method: "POST",
+    raw: true,
+    body: {
+      sentences,
+      urgent,
+      engine: el.engine.value,
+      voice: el.voice.value,
+      speed: parseFloat(el.speed.value),
+    },
+  });
+  const starts = res.headers.get("X-Readout-Starts").split(",").map(Number);
+  return { starts, buffer: await audioContext().decodeAudioData(await res.arrayBuffer()) };
+});
 
 function audioContext() {
   if (!audio) audio = new AudioContext();
   return audio;
-}
-
-/** Render one sentence to an AudioBuffer, reusing work already done. */
-function synth(index) {
-  if (player.cache.has(index)) return Promise.resolve(player.cache.get(index));
-  if (player.inflight.has(index)) return player.inflight.get(index);
-
-  const span = spans[index];
-  if (!span) return Promise.reject(new Error("No such sentence"));
-
-  const task = (async () => {
-    const res = await api("/synthesize", {
-      method: "POST",
-      raw: true,
-      body: {
-        text: span.text,
-        engine: el.engine.value,
-        voice: el.voice.value,
-        speed: parseFloat(el.speed.value),
-        index,
-      },
-    });
-    const bytes = await res.arrayBuffer();
-    const buffer = await audioContext().decodeAudioData(bytes);
-    player.cache.set(index, buffer);
-    player.inflight.delete(index);
-    return buffer;
-  })();
-
-  player.inflight.set(index, task);
-  task.catch(() => player.inflight.delete(index));
-  return task;
-}
-
-function prefetch(from) {
-  if (!article) return;
-  for (let i = from; i < Math.min(from + PREFETCH, article.sentence_count); i++) {
-    // Failures here are not worth reporting: the sentence will be retried
-    // when playback actually reaches it.
-    synth(i).catch(() => {});
-  }
 }
 
 function stopSource() {
@@ -961,19 +932,23 @@ function stopSource() {
   }
 }
 
+/** Seconds into the passage being played. */
+const position = () => Math.max(0, audioContext().currentTime - player.startedAt);
+
 async function playCurrent({ advancing = false } = {}) {
   if (!article) return;
   const epoch = ++player.epoch;
-  const index = player.index;
+  const { index } = player;
+  player.passage = null;
 
   setPlayIcon(true);
   highlight(index, { advancing });
-  prefetch(index + 1);
 
-  let buffer;
+  const passage = passages.at(index);
   try {
-    buffer = await synth(index);
+    await passages.need(passage);
   } catch (e) {
+    if (epoch !== player.epoch) return;
     say(`Could not read sentence ${index + 1}: ${e.message || e}`, { error: true });
     setState("idle");
     return;
@@ -982,15 +957,20 @@ async function playCurrent({ advancing = false } = {}) {
 
   const ctx = audioContext();
   if (ctx.state === "suspended") await ctx.resume();
+  if (epoch !== player.epoch) return;
 
   stopSource();
+  const { buffer, starts } = passage;
+  const from = Math.min(buffer.duration,
+    player.offset ?? Math.max(0, starts[index - passage.from] - LEAD));
+  const pause = advancing && passage.opens ? PARAGRAPH_PAUSE : 0;
   const source = ctx.createBufferSource();
   source.buffer = buffer;
   source.connect(ctx.destination);
   source.onended = () => {
     if (epoch !== player.epoch) return;
-    player.offset = 0;
-    if (player.index + 1 >= article.sentence_count) {
+    player.offset = null;
+    if (passage.to >= article.sentence_count) {
       setState("idle");
       keepPlace({ finished: true, now: true });
       player.index = 0;
@@ -998,13 +978,25 @@ async function playCurrent({ advancing = false } = {}) {
       say("Finished.");
       return;
     }
-    player.index += 1;
+    player.index = passage.to;
     playCurrent({ advancing: true });
   };
-  source.start(0, Math.min(player.offset, buffer.duration));
+  source.start(ctx.currentTime + pause, from);
   player.source = source;
-  player.startedAt = ctx.currentTime - player.offset;
+  player.passage = passage;
+  player.offset = null;
+  player.startedAt = ctx.currentTime + pause - from;
   setState("playing");
+}
+
+/** Move the highlight on to the sentence the voice has reached. */
+function followVoice() {
+  // The lead-in belongs to the sentence it leads into.
+  const index = Passages.sentenceAt(player.passage, position() + LEAD);
+  if (index <= player.index) return;
+  const last = player.index;
+  player.index = index;
+  highlight(index, { advancing: true, last });
 }
 
 function setState(state) {
@@ -1024,7 +1016,7 @@ async function toggle() {
   if (!article) return;
   if (!(await ensureKokoro())) return;
   if (player.state === "playing") {
-    player.offset = audioContext().currentTime - player.startedAt;
+    if (player.passage) player.offset = position();
     player.epoch++; // so the stopped source's onended cannot advance us
     stopSource();
     setState("paused");
@@ -1042,7 +1034,7 @@ function seek(index) {
   player.epoch++;
   stopSource();
   player.index = target;
-  player.offset = 0;
+  player.offset = null;
   if (player.state === "playing") playCurrent();
   else { highlight(target); updateNow(); }
 }
@@ -1082,8 +1074,8 @@ const sentenceNodes = (index) => [...el.article.querySelectorAll(`.s[data-i="${i
 /** Mark a sentence and bring it into view. When the voice merely `advancing`
  *  finds you have scrolled off to look at something else, the page stays put
  *  and offers a way back instead of pulling you along. */
-function highlight(index, { advancing = false, instant = false } = {}) {
-  const following = !advancing || !activeNodes.length || sentenceVisible(index - 1);
+function highlight(index, { advancing = false, instant = false, last = index - 1 } = {}) {
+  const following = !advancing || !activeNodes.length || sentenceVisible(last);
   for (const n of activeNodes) n.classList.remove("active");
   activeNodes = index < 0 ? [] : sentenceNodes(index);
   for (const n of activeNodes) n.classList.add("active");
@@ -1124,14 +1116,16 @@ const fill = document.querySelector("#progress .fill");
 function startTicking() {
   stopTicking();
   ticker = setInterval(() => {
-    if (!article || player.state !== "playing") return;
-    const buffer = player.cache.get(player.index);
-    const within = buffer
-      ? Math.min(1, (audioContext().currentTime - player.startedAt) / buffer.duration)
-      : 0;
+    if (!player.passage || player.state !== "playing") return;
+    followVoice();
+    const { from, starts, buffer } = player.passage;
+    const n = player.index - from;
+    const length = (starts[n + 1] ?? buffer.duration) - starts[n];
+    const within = length > 0
+      ? Math.max(0, Math.min(1, (position() - starts[n]) / length)) : 0;
     const done = (player.index + within) / article.sentence_count;
     fill.style.width = `${(done * 100).toFixed(2)}%`;
-  }, 200);
+  }, 50);
 }
 
 function stopTicking() {
@@ -1141,12 +1135,11 @@ function stopTicking() {
 
 /** A new voice, engine or speed makes every rendered sentence stale. */
 function invalidateAudio() {
-  player.cache.clear();
-  player.inflight.clear();
+  passages.clear();
   const wasPlaying = player.state === "playing";
   player.epoch++;
   stopSource();
-  player.offset = 0;
+  player.offset = null;
   if (wasPlaying) playCurrent();
   else setState("idle");
 }
@@ -1155,10 +1148,9 @@ function resetPlayer() {
   player.epoch++;
   stopSource();
   stopTicking();
-  player.cache.clear();
-  player.inflight.clear();
+  player.passage = null;
   player.index = 0;
-  player.offset = 0;
+  player.offset = null;
   activeNodes = [];
   fill.style.width = "0%";
   setState("idle");
@@ -1200,7 +1192,9 @@ async function loadVoices() {
   el.voice.replaceChildren(new Option("Loading…", ""));
   el.voice.disabled = true;
   try {
-    const { voices, default: first } = await api(`/voices?engine=${encodeURIComponent(engine)}`);
+    const { voices, default: first, whole_passages: whole } =
+      await api(`/voices?engine=${encodeURIComponent(engine)}`);
+    passages.whole = whole;
     el.voice.replaceChildren();
     for (const v of voices) el.voice.append(new Option(v, v));
     // Each engine remembers its own voice; they share no naming at all.

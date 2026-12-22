@@ -44,25 +44,31 @@ where other processes on the machine could read them. The WebView reaches
 the sidecar through Tauri's HTTP plugin, which is scoped to `127.0.0.1`.
 
 Documents are opened and read on your Mac. Text leaves it only with the Edge
-engine, which sends each sentence to Microsoft to be spoken. The only other
+engine, which sends each passage to Microsoft to be spoken. The only other
 connections are fetching a link you paste and downloading the Kokoro model.
 
 The sidecar also exits on its own if the app dies without cleaning up: it
 holds a stdin pipe the parent never writes to, and reads EOF when the parent
 goes away.
 
-## Sentence-by-sentence synthesis
+## Passages and sentences
 
-Audio is rendered one sentence at a time rather than one document at a time.
-That single decision is what makes most of the interface work:
+Audio is rendered a passage at a time: a few sentences of one paragraph,
+spoken together. A voice given one sentence at a time starts afresh with each,
+which sounds disjointed however good it is.
 
-- **The highlight is exact on every engine.** Kokoro and `say` report no
-  timing data at all, so a whole-document render would leave the UI guessing
-  where the voice had reached. Here the sentence being played *is* the
-  sentence highlighted.
-- **Skip moves by sentence**, not by a fixed slice of audio.
-- **Click any sentence to read from there.**
-- Sentences are rendered a few ahead, so playback stays gapless.
+The highlight still goes by sentence, because each passage comes back with the
+time every sentence in it starts:
+
+- **Kokoro** reports how long each sound lasts, so counting the sounds in each
+  sentence says where the next begins.
+- **Edge** reports when each word is said, which is matched to the text.
+- **`say`** reports nothing, so it is still given one sentence at a time.
+
+So **skip moves by sentence**, and **clicking any sentence reads from there**.
+The first passage after pressing play is short, to be ready soon, and they get
+longer from there. Clicking somewhere else interrupts whatever Kokoro was
+preparing.
 
 Splitting is rule-based rather than a language model, because the sidecar is
 frozen and every dependency is weight. It handles titles against
@@ -149,7 +155,12 @@ and tables, set in Readout's own type.
 - A bar at the top moves between chapters. They come from a book's table of
   contents, or from the headings when it has none and in Word.
 - A table is read a row at a time; numbered steps are read with their number.
-- Footnotes and the numbers pointing at them are shown but not read.
+- Footnotes and the numbers pointing at them are shown but not read. Many
+  books, scanned ones above all, do not label either: footnotes are then known
+  by their class name, and their numbers by a note that answers to them.
+- A sentence cut in two by a footnote is read, and highlighted, as one.
+- Brackets that only point elsewhere, such as `[Cf. pp. 494 and 520.]` or
+  `(Freud, 1900a, 57)`, are skipped. Brackets that say something are read.
 - Not shown: footnotes in Word files, and pictures in Windows' EMF and WMF
   formats. Copy-protected books are refused.
 
@@ -238,7 +249,7 @@ In development the Rust shell falls back to running the sidecar through
 A bundled sidecar always wins when one is present.
 
 ```bash
-uv run pytest                # 266 tests
+uv run pytest                # 329 tests
 uv run readout-sidecar       # run the backend alone; prints port and token
 ```
 
@@ -250,6 +261,8 @@ src/readout/        the sidecar
   sentences.py      sentence splitting
   article.py        the structured document the frontend renders
   library.py        opened documents, covers, reading positions, bookmarks
+  references.py     brackets not worth reading, and page shorthand
+  notes.py          unlabelled footnotes, and the sentences they cut
   richtext.py       styled text, lists and tables, for EPUB and Word
   pdf_structured.py PDF layout to sentences, and page images
   engine.py         Kokoro / say / Edge
@@ -259,6 +272,7 @@ src/readout/        the sidecar
   capture.py        clipboard and selection
 ui/                 the frontend: index.html, styles.css, app.js;
                     render.js draws documents, pages.js the PDF pages,
+                    passages.js decides what is spoken together,
                     library.js the start screen's shelf,
                     sidebar.js the contents, page pictures and
                     bookmarks

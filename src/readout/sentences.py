@@ -1,10 +1,8 @@
 """Split text into sentences, with offsets back into the source string.
 
-Sentence boundaries drive everything downstream: each sentence is synthesized
-on its own, so its audio duration is known exactly, which is what lets the UI
-highlight the sentence being spoken for *every* engine — Kokoro and ``say``
-report no timing data at all, so a whole-document synthesis would leave the
-highlight guessing.
+A sentence is what the highlight marks and what skipping moves by. Several are
+spoken together, but each has to be known apart from its neighbours for the
+engine to say when it starts.
 
 Offsets are returned so the frontend can map a sentence back to its span in
 the rendered block without re-deriving the split.
@@ -30,7 +28,7 @@ _CLOSERS = "\"')]}\u00bb\u201d\u2019"
 _NEVER_END = frozenset(
     """
     mr mrs ms dr prof sr jr st mt rev hon gen col capt lt sgt supt
-    vs cf viz approx ca
+    vs cf viz approx ca pp
     no nos vol vols fig figs eq ch chap ed eds trans
     inc ltd co corp dept univ assn bros
     jan feb mar apr jun jul aug sep sept oct nov dec
@@ -40,7 +38,7 @@ _NEVER_END = frozenset(
 
 # Abbreviations that often do end a sentence. These are a boundary only when
 # what follows looks like a new sentence.
-_MAY_END = frozenset("e.g i.e etc al pp a.m p.m ph.d m.d b.a m.a b.s m.s".split())
+_MAY_END = frozenset("e.g i.e etc al a.m p.m ph.d m.d b.a m.a b.s m.s".split())
 
 # Longest sentence we will hand to an engine before looking for a clause
 # break. A 400-character sentence is one highlight that sits still for half a
@@ -84,6 +82,9 @@ def _blocks_boundary(text: str, dot: int, rest: str) -> bool:
 
     if token in _NEVER_END:
         return True
+    # "p. 32 f. The next": following pages, not somebody's initial.
+    if token == "f" and text[:m.start()].rstrip()[-1:].isdigit():
+        return not _starts_a_sentence(rest)
     # A single letter is an initial: "J. P. Rossi", "H. G. Wells".
     if len(token) == 1 and token.isalpha():
         return True

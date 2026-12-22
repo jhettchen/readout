@@ -28,6 +28,7 @@ from . import NoTextError, SourceError
 from ..article import (CAPTION, CODE, HEADING, IMAGE, LIST_ITEM, NOTE,
                        PARAGRAPH, QUOTE, RULE, Article, Block, Chapter,
                        _number)
+from ..notes import link_notes, rejoin
 from ..richtext import (CODE_MARK, EM, NOTEREF, STRIKE, STRONG, SUB, SUP,
                         RichText, chapters_from_headings, image_size,
                         image_type, make_block, make_table,
@@ -38,6 +39,9 @@ _SKIP = frozenset("""script style head title template audio video iframe object
 _BLOCKS = frozenset("""html body div section article main header footer aside nav
     p h1 h2 h3 h4 h5 h6 blockquote ul ol li dl dt dd pre table figure figcaption
     hr address details summary center form fieldset hgroup""".split())
+# Class names for footnotes, in books that do not label them properly.
+_NOTE_CLASS = re.compile(r"(?:foot|end|rear)-?_?notes?(?:-?_?(?:text|body|para))?\d*|fn\d*|ftn\d*",
+                         re.IGNORECASE)
 _INLINE = {
     "b": STRONG, "strong": STRONG, "i": EM, "em": EM, "cite": EM, "dfn": EM,
     "var": EM, "code": CODE_MARK, "kbd": CODE_MARK, "samp": CODE_MARK,
@@ -370,7 +374,8 @@ class _Reader:
         elif name == "center" or _attr(el, "align").lower() == "center":
             ctx["align"] = "center"
 
-        if types & {"footnote", "rearnote"}:
+        if types & {"footnote", "rearnote"} or any(
+                _NOTE_CLASS.fullmatch(c) for c in _attr(el, "class").split()):
             ctx["kind"] = NOTE
         elif ctx["kind"] == NOTE:
             pass  # everything in a note is part of the note
@@ -581,6 +586,8 @@ class EpubFile:
             raise NoTextError(f"No extractable text in {self.path.name}")
         chapters = _chapters(reader, book.toc)
         promote_bold_lines(blocks)
+        link_notes(blocks)
+        rejoin(blocks)
         if len(chapters) < 2:
             chapters = chapters_from_headings(blocks)
         return Article(title=book.title or self.path.stem, source=self.path.name,

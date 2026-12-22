@@ -11,8 +11,9 @@ from __future__ import annotations
 import re
 import struct
 
-from .article import (CODE, HEADING, NOTE, PARAGRAPH, TABLE, Block, Chapter,
-                      Span)
+from .article import (CAPTION, CODE, HEADING, LIST_ITEM, NOTE, PARAGRAPH, QUOTE,
+                      TABLE, Block, Chapter, Span)
+from .references import references, spell_out
 from .sentences import split_sentences
 
 STRONG, EM, CODE_MARK, SUP, SUB, STRIKE = "strong", "em", "code", "sup", "sub", "strike"
@@ -87,35 +88,106 @@ class RichText:
         return text, sorted(marks)
 
 
+# Where references in brackets are skipped. In a table "(250)" is a figure, and
+# in a heading a date is part of the title.
+_PROSE = (PARAGRAPH, QUOTE, LIST_ITEM, CAPTION)
+
+
 def _spoken(text: str) -> str:
     """Displayed text as it should be said: line breaks become short pauses."""
     text = re.sub(r"(?<=[^\s.,;:!?…—-])\s*\n\s*", ", ", text.strip())
-    return " ".join(text.split())
+    return spell_out(" ".join(text.split()))
 
 
-def sentences(text: str, marks: list[list]) -> list[Span]:
-    """Split a block's text into sentences, leaving out what is not spoken."""
+def _without_refs(text: str, marks: list[list]) -> list[int]:
+    """The offsets of the characters left once footnote numbers are out."""
     keep = [True] * len(text)
     for start, end, name in marks:
         if name == NOTEREF:
             keep[start:end] = [False] * (end - start)
-    where = [i for i, k in enumerate(keep) if k]
-    audible = "".join(text[i] for i in where)
+    return [i for i, k in enumerate(keep) if k]
 
-    spans = []
-    for s in split_sentences(audible):
+
+def audible(block: Block) -> str:
+    """A block's text without its footnote numbers."""
+    return "".join(block.text[i] for i in _without_refs(block.text, block.marks))
+
+
+def _split(parts: list[tuple[str, list[list]]], joins: list[str],
+           prose: bool) -> list[tuple[str, dict[int, list[int]]]]:
+    """Sentences running through several texts, as (what is said, where).
+
+    The place is {number of the text: [start, end]}: more than one for a
+    sentence that starts in one text and finishes in another.
+    """
+    said: list[str] = []
+    where: list[tuple[int, int]] = []  # (text, offset) of every character
+    for n, (text, marks) in enumerate(parts):
+        kept = _without_refs(text, marks)
+        if n:
+            while said and said[-1].isspace():
+                said.pop(), where.pop()
+            if joins[n - 1] == " ":
+                said.append(" ")
+                where.append(where[-1])
+            elif joins[n - 1] == "":  # a word hyphenated over a page end
+                said.pop(), where.pop()
+            while kept and text[kept[0]].isspace():
+                kept.pop(0)
+        said += [text[i] for i in kept]
+        where += [(n, i) for i in kept]
+
+    whole = "".join(said)
+    if prose:
+        for start, end in reversed(references(whole)):
+            whole = whole[:start] + whole[end:]
+            del where[start:end]
+
+    out = []
+    for s in split_sentences(whole):
         # Trim to what is really there; a long sentence cut at a comma
         # carries the space after it.
         start, end = s.start, s.end
-        while start < end and audible[start].isspace():
+        while start < end and whole[start].isspace():
             start += 1
-        while end > start and audible[end - 1].isspace():
+        while end > start and whole[end - 1].isspace():
             end -= 1
         # A row of asterisks between scenes is not something to say.
-        if any(c.isalnum() for c in audible[start:end]):
-            spans.append(Span(0, _spoken(audible[start:end]),
-                              where[start], where[end - 1] + 1))
-    return spans
+        if not any(c.isalnum() for c in whole[start:end]):
+            continue
+        place: dict[int, list[int]] = {}
+        for n, i in where[start:end]:
+            place.setdefault(n, [i, i + 1])[1] = i + 1
+        for n in list(place)[:-1]:
+            place[n][1] = len(parts[n][0])  # up to the hyphen it was cut at
+        out.append((_spoken(whole[start:end]), place))
+    return out
+
+
+def sentences(text: str, marks: list[list]) -> list[Span]:
+    """Split a text into sentences, leaving out its footnote numbers."""
+    return [Span(0, said, *place[0])
+            for said, place in _split([(text, marks)], [], prose=False)]
+
+
+def voice(blocks: list[Block], joins: list[str] | None = None) -> None:
+    """Work out what is said for a paragraph, which may be in several pieces.
+
+    Each sentence belongs to the block it starts in. One that runs on leaves
+    the rest of its place in the `carry` of the blocks after.
+    """
+    for b in blocks:
+        b.spans, b.carry = [], []
+    prose = blocks[0].kind in _PROSE
+    for said, place in _split([(b.text, b.marks) for b in blocks], joins or [], prose):
+        first, *rest = place
+        blocks[first].spans.append(Span(0, said, *place[first]))
+        for n in rest:
+            blocks[n].carry = [*place[n], 0]
+    # A numbered step is easier to follow by ear with its number.
+    marker = blocks[0].marker
+    if blocks[0].spans and marker and marker[0].isdigit():
+        blocks[0].spans[0].text = f"{marker} {blocks[0].spans[0].text}"
 
 
 def make_block(kind: str, rich: RichText, *, level: int = 0, align: str = "",
@@ -128,12 +200,11 @@ def make_block(kind: str, rich: RichText, *, level: int = 0, align: str = "",
         marks = [m for m in marks if m[2] != STRONG]
     if kind == CODE:
         marks = []
-    spans = [] if kind == NOTE else sentences(text, marks)
-    # A numbered step is easier to follow by ear with its number.
-    if spans and marker and marker[0].isdigit():
-        spans[0].text = f"{marker} {spans[0].text}"
-    return Block(kind=kind, text=text, spans=spans, level=level, marks=marks,
-                 align=align, marker=marker)
+    block = Block(kind=kind, text=text, level=level, marks=marks, align=align,
+                  marker=marker)
+    if kind != NOTE:
+        voice([block])
+    return block
 
 
 def make_table(rows: list[tuple[bool, list[tuple[RichText, int]]]]) -> Block | None:

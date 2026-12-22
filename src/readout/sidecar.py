@@ -17,7 +17,6 @@ disk or passed as arguments, where other processes could read them.
 
 from __future__ import annotations
 
-import asyncio
 import hmac
 import io
 import json
@@ -36,7 +35,7 @@ from . import config
 from .capture import capture_selection
 from .article import Article, from_document, from_text, from_trafilatura_xml
 from .library import Library, shrink
-from .engine import ENGINE_LABELS, ENGINE_REGISTRY, SAMPLE_RATE
+from .engine import ENGINE_LABELS, ENGINE_REGISTRY, Interrupted
 from .log import setup_logging
 from . import models
 from .pdf_structured import PdfFile
@@ -100,23 +99,6 @@ def _wav_bytes(samples: np.ndarray, sample_rate: int) -> bytes:
         w.setframerate(sample_rate)
         w.writeframes(pcm.tobytes())
     return buf.getvalue()
-
-
-def _synthesize(engine, text: str, voice: str, speed: float) -> tuple[bytes, float]:
-    """Render one sentence; return (wav bytes, duration in seconds)."""
-    async def run() -> np.ndarray:
-        parts: list[np.ndarray] = []
-        gen = engine.stream(text, voice, speed)
-        try:
-            async for chunk, _sr in gen:
-                parts.append(np.asarray(chunk, dtype=np.float32).reshape(-1))
-        finally:
-            await gen.aclose()
-        return np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
-
-    samples = asyncio.run(run())
-    rate = getattr(engine, "sample_rate", SAMPLE_RATE)
-    return _wav_bytes(samples, rate), (samples.size / float(rate))
 
 
 class OpenDocuments:
@@ -205,8 +187,9 @@ class Handler(BaseHTTPRequestHandler):
             if route.path == "/voices":
                 eid = (parse_qs(route.query).get("engine") or [""])[0]
                 voices, default = self.server.engines.voices(eid)
-                return self._json(200, {"engine": eid, "voices": voices,
-                                        "default": default})
+                return self._json(200, {
+                    "engine": eid, "voices": voices, "default": default,
+                    "whole_passages": self.server.engines.get(eid).whole_passages})
             if route.path == "/page":
                 q = {k: v[0] for k, v in parse_qs(route.query).items()}
                 pdf = self.server.documents.get(q.get("doc", ""))
@@ -338,8 +321,17 @@ class Handler(BaseHTTPRequestHandler):
         return article
 
     def _synthesize(self, body: dict) -> None:
-        text = str(body.get("text") or "").strip()
-        if not text:
+        """Speak a passage, given as its sentences.
+
+        The reply is the audio, with the second each sentence starts at in a
+        header, which is what the highlight goes by. An urgent passage can
+        cut short another, whose own request is then answered with 409.
+        """
+        texts = body.get("sentences")
+        if not isinstance(texts, list):
+            raise ValueError("sentences must be a list")
+        texts = [str(t).strip() for t in texts]
+        if not texts or not all(texts):
             raise ValueError("Nothing to synthesize")
         engine_id = str(body.get("engine") or config.DEFAULT_ENGINE)
         voice = str(body.get("voice") or config.DEFAULT_VOICES.get(engine_id, ""))
@@ -349,12 +341,18 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("speed must be a number") from None
 
         engine = self.server.engines.get(engine_id)
-        wav, seconds = _synthesize(engine, text, voice, speed)
+        try:
+            samples, starts = engine.read(texts, voice, speed,
+                                          urgent=bool(body.get("urgent")))
+        except Interrupted as e:
+            return self._error(409, str(e))
+        rate = engine.sample_rate
+        wav = _wav_bytes(samples, rate)
         self.send_response(200)
         self.send_header("Content-Type", "audio/wav")
         self.send_header("Content-Length", str(len(wav)))
-        self.send_header("X-Readout-Duration", f"{seconds:.6f}")
-        self.send_header("X-Readout-Index", str(body.get("index", "")))
+        self.send_header("X-Readout-Duration", f"{samples.size / rate:.6f}")
+        self.send_header("X-Readout-Starts", ",".join(f"{t:.3f}" for t in starts))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(wav)

@@ -52,6 +52,9 @@ class Block:
     kind: str
     text: str
     spans: list[Span] = field(default_factory=list)
+    # The end of a sentence that began in an earlier block, with a footnote or
+    # a page end in between: [start, end, index of that sentence], or empty.
+    carry: list[int] = field(default_factory=list)
     level: int = 0  # heading level, 1-6; for a list item, how deep it nests
     # Inline styling as [start, end, name] over the block's text. The names
     # are richtext.MARKS; the frontend maps each to a tag of its own.
@@ -135,6 +138,8 @@ def _number(blocks: list[Block]) -> list[Block]:
     """Assign reading-order indices across the whole article."""
     n = 0
     for b in blocks:
+        if b.carry:
+            b.carry[2] = n - 1  # the last sentence of the block it began in
         for s in b.spans:
             s.index = n
             n += 1
