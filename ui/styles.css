@@ -119,20 +119,37 @@
   --page-blend: multiply;
 }
 
-/* Sepia with the warmth swung from brown to green -- pale sage paper,
-   deep forest ink, lichen for the marked sentence. */
+/* Sepia with the warmth swung from brown to green, and the light let down
+   to what gets through the trees -- moss paper, deep forest ink, lichen for
+   the marked sentence. */
 :root[data-theme="forest"] {
-  --bg: #e4e9d0;
-  --surface: #eef1de;
-  --text: #273422;
-  --text-muted: #5b6a49;
-  --border: #a7b48c;
-  --highlight: #c3d398;
-  --highlight-text: #1e2a18;
-  --hover-fill: #d6dcbe;
-  --play-bg: #eef1de;
-  --play-fg: #273422;
-  --page-mark: #cfe39a;
+  --bg: #c3cea6;
+  --surface: #d3dcba;
+  --text: #1d2a19;
+  --text-muted: #46553a;
+  --border: #82936a;
+  --highlight: #a5bd74;
+  --highlight-text: #15200f;
+  --hover-fill: #b3c093;
+  --play-bg: #d3dcba;
+  --play-fg: #1d2a19;
+  --page-mark: #c0da84;
+  --page-blend: multiply;
+}
+
+/* Baby pink, with a dark berry ink so that it still reads like a book. */
+:root[data-theme="pink"] {
+  --bg: #f9d5de;
+  --surface: #fdebef;
+  --text: #45202e;
+  --text-muted: #87506a;
+  --border: #dba0b2;
+  --highlight: #f6b4c8;
+  --highlight-text: #3a1825;
+  --hover-fill: #f3c4d0;
+  --play-bg: #fdebef;
+  --play-fg: #45202e;
+  --page-mark: #ffc4d6;
   --page-blend: multiply;
 }
 

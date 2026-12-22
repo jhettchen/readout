@@ -109,6 +109,7 @@ const SCHEMES = [
   ["platinum", "Platinum"],
   ["sepia", "Sepia"],
   ["forest", "Forest"],
+  ["pink", "Pastel pink"],
   ["green", "Green screen"],
   ["amber", "Amber"],
   ["dmg", "Game Boy"],

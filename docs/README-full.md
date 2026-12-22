@@ -7,7 +7,7 @@ sentence is highlighted as it is spoken, and clicking any sentence starts
 reading from there.
 
 There is a library that reopens everything where you stopped, bookmarks, a
-sidebar for finding your way around, and eight colour schemes.
+sidebar for finding your way around, and nine colour schemes.
 
 Speech comes from one of three engines: a local neural one, macOS's own
 voices, or Microsoft Edge's cloud voices. The first two work offline.
@@ -118,10 +118,10 @@ size. The line being read stays put, and both sizes are remembered.
 
 ## Colours
 
-Eight schemes, from the menu at the top right: Black & white, Reverse,
-Platinum, Sepia, Forest, Green screen, Amber and Game Boy. Until one is
-chosen, it follows the system between the first two. PDF pages keep their own
-colours in all of them.
+Nine schemes, from the menu at the top right: Black & white, Reverse,
+Platinum, Sepia, Forest, Pastel pink, Green screen, Amber and Game Boy. Until
+one is chosen, it follows the system between the first two. PDF pages keep
+their own colours in all of them.
 
 ## Supported formats
 

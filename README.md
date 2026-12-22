@@ -7,7 +7,7 @@ sentence is highlighted as it is spoken, and clicking any sentence starts
 reading from there.
 
 There is a library that reopens everything where you stopped, bookmarks, a
-sidebar for finding your way around, and eight colour schemes.
+sidebar for finding your way around, and nine colour schemes.
 
 Speech comes from one of three engines: a local neural one, macOS's own
 voices, or Microsoft Edge's cloud voices. The first two work offline.
