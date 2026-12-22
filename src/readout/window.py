@@ -1,6 +1,6 @@
 """Native macOS Reader window (AppKit via PyObjC).
 
-One calm reading surface: a translucent window whose middle is a rounded text
+One calm reading surface: a window whose middle is a rounded, opaque text
 card, a quiet row of source/voice controls above it, and a centred transport
 below. The primary button merges Read and Play/Pause, so there is exactly one
 obvious thing to press at any moment.
@@ -14,6 +14,7 @@ from pathlib import Path
 
 from AppKit import (
     NSApplication,
+    NSBezierPath,
     NSApplicationActivationPolicyAccessory,
     NSApplicationActivationPolicyRegular,
     NSButton,
@@ -30,7 +31,6 @@ from AppKit import (
     NSTextField,
     NSTextView,
     NSView,
-    NSVisualEffectView,
     NSWindow,
 )
 from Foundation import NSMakeRect, NSObject
@@ -69,14 +69,11 @@ _NSRoundedBezelStyle = 1
 _NSImageOnly = 1
 _NSTextAlignmentCenter = 1  # AppKit: left=0, center=1, right=2
 _NSWindowTitleHidden = 1
-_NSVisualEffectMaterialWindowBackground = 12
-_NSVisualEffectBlendingModeBehindWindow = 0
-_NSVisualEffectStateActive = 1
 _NSEventModifierFlagCommand = 1 << 20
 
 # Layout metrics. Origin is bottom-left, so "top" means a large y.
 _PAD = 24
-_CONTROL_ROW_H = 68  # source + voice controls, above the card
+_CONTROL_ROW_H = 56  # source + voice controls, above the card
 _TRANSPORT_H = 112  # transport buttons + status line, below the card
 _MIN_SIZE = (640.0, 480.0)
 _MEASURE = 660.0  # max text column width; longer lines are tiring to read
@@ -133,7 +130,11 @@ def install_main_menu() -> None:
 
 
 class DropView(NSView):
-    """Content view that accepts dragged files and reports hover state."""
+    """Content view: window background, dragged files, and hover state."""
+
+    def drawRect_(self, rect):
+        NSColor.windowBackgroundColor().setFill()
+        NSBezierPath.fillRect_(rect)
 
     def draggingEntered_(self, sender):
         pb = sender.draggingPasteboard()
@@ -210,20 +211,21 @@ class ReaderWindow:
         content.on_hover = self._set_hover
         self._window.setContentView_(content)
 
-        # Translucent backdrop, so the window reads as a native macOS surface.
-        backdrop = NSVisualEffectView.alloc().initWithFrame_(rect)
-        backdrop.setMaterial_(_NSVisualEffectMaterialWindowBackground)
-        backdrop.setBlendingMode_(_NSVisualEffectBlendingModeBehindWindow)
-        backdrop.setState_(_NSVisualEffectStateActive)
-        backdrop.setAutoresizingMask_(_NSViewWidthSizable | _NSViewHeightSizable)
-        content.addSubview_(backdrop)
+        # A solid window background, deliberately not NSVisualEffectView:
+        # behind-window vibrancy samples the desktop, so the window picked up
+        # whatever colour the wallpaper happened to be and the reading card
+        # never painted as a solid surface.
+        # DropView.drawRect_ fills the background, resolving the dynamic
+        # colour on every draw. A CGColor set on a layer is snapshotted at
+        # the appearance in force when it was created and then never adapts,
+        # which left the chrome dark while the card turned white.
 
         top = _NSViewMinYMargin
         top_right = _NSViewMinYMargin | _NSViewMinXMargin
         centred = _NSViewMinXMargin | _NSViewMaxXMargin
 
         # --- Source + voice row, pinned to the top -------------------------
-        row_y = H - _CONTROL_ROW_H + 18
+        row_y = H - _CONTROL_ROW_H + 16
         self._browse_btn = self._text_button(
             content, "Open\u2026", NSMakeRect(_PAD, row_y, 86, 24), "browse:", top
         )
@@ -397,6 +399,9 @@ class ReaderWindow:
             # which in dark mode are only a few percent apart in luminance.
             layer.setBorderWidth_(1.0)
             layer.setBorderColor_(NSColor.separatorColor().CGColor())
+            # No layer background colour here on purpose: the scroll view's
+            # own drawsBackground/backgroundColor pair tracks the appearance,
+            # whereas a CGColor on the layer would freeze at build time.
 
         cw = max(frame.size.width - 16, 100)
         tv = NSTextView.alloc().initWithFrame_(NSMakeRect(0, 0, cw, frame.size.height))
@@ -415,10 +420,19 @@ class ReaderWindow:
         # Looser leading: prose set solid is hard to follow at this width.
         para = NSMutableParagraphStyle.alloc().init()
         para.setLineSpacing_(5.0)
-        para.setParagraphSpacing_(10.0)
+        # No paragraph spacing: extracted documents already carry blank lines
+        # between paragraphs, and adding more on top double-spaces them.
+        para.setParagraphSpacing_(0.0)
         tv.setDefaultParagraphStyle_(para)
+        # NSForegroundColorAttributeName must be named: typing attributes that
+        # omit it fall back to black, which is invisible in dark mode.
+        tv.setTextColor_(NSColor.textColor())
         tv.setTypingAttributes_(
-            {"NSFont": NSFont.systemFontOfSize_(16.0), "NSParagraphStyle": para}
+            {
+                "NSFont": NSFont.systemFontOfSize_(16.0),
+                "NSParagraphStyle": para,
+                "NSColor": NSColor.textColor(),
+            }
         )
 
         scroll.setDocumentView_(tv)
@@ -556,7 +570,7 @@ class ReaderWindow:
         self._apply_async(lambda: self._set_status(f"Error: {message}"))
 
     def _apply_document(self, doc) -> None:
-        self._text.setString_(doc.text)
+        self._set_text(doc.text)
         label = doc.title or doc.source
         self._set_status(f"{label} \u00b7 {doc.word_count:,} words")
 
@@ -565,7 +579,15 @@ class ReaderWindow:
         return self._text.string()
 
     def _set_text(self, text: str) -> None:
+        """Replace the card's text, keeping font and colour applied.
+
+        setString_ can drop the view's attributes, so they are reasserted
+        rather than assumed — getting this wrong once already produced black
+        text on a dark background.
+        """
         self._text.setString_(text)
+        self._text.setFont_(NSFont.systemFontOfSize_(16.0))
+        self._text.setTextColor_(NSColor.textColor())
 
     def _set_status(self, msg: str) -> None:
         self._status.setStringValue_(msg)
