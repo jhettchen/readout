@@ -224,6 +224,10 @@ body {
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
+/* Full screen has no traffic lights to clear. */
+body.fullscreen #titlebar { padding-left: 10px; }
+/* One height along the bar, so a framed icon matches the button beside it. */
+#titlebar button.icon { width: 28px; height: 22px; }
 
 /* 1px rules with 1px gaps, as drawn on a 1984 title bar. */
 #titlebar .stripes {

@@ -121,8 +121,8 @@ function applyTheme(scheme) {
   document.documentElement.dataset.theme = scheme;
   if (el.scheme.value !== scheme) el.scheme.value = scheme;
 
-  // The frameless title bar is painted by the window, not by CSS, so it has
-  // to be told the colour separately or it keeps the previous scheme's.
+  // The window has a colour of its own, which shows for a moment at the edges
+  // while it is being resized, so it has to be told as well.
   const hex = getComputedStyle(document.documentElement)
     .getPropertyValue("--bg").trim();
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
@@ -1300,6 +1300,25 @@ function initDragDrop() {
   });
 }
 
+/* ---- window ----------------------------------------------------------- */
+
+/** The top bar leaves room for the window's own buttons, except in full
+ *  screen, where there are none. */
+function initWindow() {
+  const update = async () => {
+    try {
+      const full = await T.window.getCurrentWindow().isFullscreen();
+      document.body.classList.toggle("fullscreen", full);
+    } catch { /* only spacing */ }
+  };
+  let settled = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(settled);
+    settled = setTimeout(update, 120);
+  });
+  update();
+}
+
 /* ---- boot ------------------------------------------------------------- */
 
 function initEvents() {
@@ -1379,6 +1398,7 @@ function initEvents() {
 
 async function boot() {
   initTheme();
+  initWindow();
   initPages();
   initZoom();
   initChapters();

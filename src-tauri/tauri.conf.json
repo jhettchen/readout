@@ -18,7 +18,8 @@
         "fullscreen": false,
         "center": true,
         "dragDropEnabled": true,
-        "titleBarStyle": "Transparent",
+        "titleBarStyle": "Overlay",
+        "trafficLightPosition": { "x": 13, "y": 22 },
         "hiddenTitle": true,
         "visible": false
       }
