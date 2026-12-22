@@ -183,11 +183,14 @@ function render(doc) {
   el.scroll.classList.add("has-player");
   el.btnNew.hidden = false;
   el.scroll.scrollTop = 0;
-  el.now.textContent = `${doc.sentence_count} sentences`;
+  resetPlayer();
+  updateNow();
   updateTransport();
+  prefetch(0); // start rendering before the user reaches for play
 }
 
 function showStart() {
+  resetPlayer();
   article = null;
   el.article.classList.remove("visible");
   el.player.classList.remove("visible");
@@ -257,7 +260,244 @@ async function readClipboard() {
   }
 }
 
-/* ---- player (chrome only until phase 4) ------------------------------- */
+/* ---- player ----------------------------------------------------------- */
+/*
+ * Audio is synthesized one sentence at a time and played through Web Audio.
+ * That is what makes the highlight exact on every engine: Kokoro and `say`
+ * report no timing data at all, so with a whole-document render the UI would
+ * be guessing where the voice is. Here the sentence being played *is* the
+ * sentence being highlighted -- no timing math, nothing to drift.
+ *
+ * It also makes skip and click-to-read-here land on sentence boundaries,
+ * rather than the 200 ms audio chunks the old player could seek by.
+ */
+
+const PLAY_ICON = "M7 4l13 8-13 8z";
+const PAUSE_ICON = "M6 4h4v16H6zM14 4h4v16h-4z";
+const PREFETCH = 3; // sentences rendered ahead, so playback stays gapless
+
+let audio = null;
+const player = {
+  state: "idle", // idle | playing | paused
+  index: 0,
+  source: null,
+  startedAt: 0, // audio-clock time the current sentence began
+  offset: 0, // seconds into the current sentence, for resume
+  cache: new Map(), // index -> AudioBuffer
+  inflight: new Map(), // index -> Promise<AudioBuffer>
+  epoch: 0, // bumped to orphan callbacks from superseded playback
+};
+
+function audioContext() {
+  if (!audio) audio = new AudioContext();
+  return audio;
+}
+
+/** Render one sentence to an AudioBuffer, reusing work already done. */
+function synth(index) {
+  if (player.cache.has(index)) return Promise.resolve(player.cache.get(index));
+  if (player.inflight.has(index)) return player.inflight.get(index);
+
+  const span = article && article.blocks
+    .flatMap((b) => b.spans)
+    .find((s) => s.index === index);
+  if (!span) return Promise.reject(new Error("No such sentence"));
+
+  const task = (async () => {
+    const res = await api("/synthesize", {
+      method: "POST",
+      raw: true,
+      body: {
+        text: span.text,
+        engine: el.engine.value,
+        voice: el.voice.value,
+        speed: parseFloat(el.speed.value),
+        index,
+      },
+    });
+    const bytes = await res.arrayBuffer();
+    const buffer = await audioContext().decodeAudioData(bytes);
+    player.cache.set(index, buffer);
+    player.inflight.delete(index);
+    return buffer;
+  })();
+
+  player.inflight.set(index, task);
+  task.catch(() => player.inflight.delete(index));
+  return task;
+}
+
+function prefetch(from) {
+  if (!article) return;
+  for (let i = from; i < Math.min(from + PREFETCH, article.sentence_count); i++) {
+    // Failures here are not worth reporting: the sentence will be retried
+    // when playback actually reaches it.
+    synth(i).catch(() => {});
+  }
+}
+
+function stopSource() {
+  if (player.source) {
+    player.source.onended = null;
+    try { player.source.stop(); } catch { /* already finished */ }
+    player.source = null;
+  }
+}
+
+async function playCurrent() {
+  if (!article) return;
+  const epoch = ++player.epoch;
+  const index = player.index;
+
+  setPlayIcon(true);
+  highlight(index);
+  prefetch(index + 1);
+
+  let buffer;
+  try {
+    buffer = await synth(index);
+  } catch (e) {
+    say(`Could not read sentence ${index + 1}: ${e.message || e}`, { error: true });
+    setState("idle");
+    return;
+  }
+  if (epoch !== player.epoch) return; // superseded while we were synthesizing
+
+  const ctx = audioContext();
+  if (ctx.state === "suspended") await ctx.resume();
+
+  stopSource();
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(ctx.destination);
+  source.onended = () => {
+    if (epoch !== player.epoch) return;
+    player.offset = 0;
+    if (player.index + 1 >= article.sentence_count) {
+      setState("idle");
+      player.index = 0;
+      highlight(-1);
+      say("Finished.");
+      return;
+    }
+    player.index += 1;
+    playCurrent();
+  };
+  source.start(0, Math.min(player.offset, buffer.duration));
+  player.source = source;
+  player.startedAt = ctx.currentTime - player.offset;
+  setState("playing");
+}
+
+function setState(state) {
+  player.state = state;
+  setPlayIcon(state === "playing");
+  if (state !== "playing") stopTicking();
+  else startTicking();
+}
+
+function setPlayIcon(playing) {
+  $("icon-play").innerHTML = `<path d="${playing ? PAUSE_ICON : PLAY_ICON}" />`;
+  $("play").title = playing ? "Pause" : "Play";
+}
+
+function toggle() {
+  if (!article) return;
+  if (player.state === "playing") {
+    player.offset = audioContext().currentTime - player.startedAt;
+    player.epoch++; // so the stopped source's onended cannot advance us
+    stopSource();
+    setState("paused");
+  } else {
+    playCurrent();
+  }
+}
+
+function seek(index) {
+  if (!article) return;
+  const target = Math.max(0, Math.min(index, article.sentence_count - 1));
+  player.epoch++;
+  stopSource();
+  player.index = target;
+  player.offset = 0;
+  if (player.state === "playing") playCurrent();
+  else { highlight(target); updateNow(); }
+}
+
+/* ---- highlight -------------------------------------------------------- */
+
+let activeNode = null;
+
+function highlight(index) {
+  if (activeNode) activeNode.classList.remove("active");
+  activeNode = index < 0 ? null : el.article.querySelector(`.s[data-i="${index}"]`);
+  if (!activeNode) { updateNow(); return; }
+  activeNode.classList.add("active");
+
+  // Keep the spoken line in the comfortable middle of the window rather than
+  // letting it ride the bottom edge above the player bar.
+  const box = activeNode.getBoundingClientRect();
+  const topLimit = 96;
+  const bottomLimit = window.innerHeight - 76 - 80;
+  if (box.top < topLimit || box.bottom > bottomLimit) {
+    el.scroll.scrollTop += box.top - window.innerHeight * 0.38;
+  }
+  updateNow();
+}
+
+function updateNow() {
+  if (!article) return;
+  el.now.textContent =
+    `Sentence ${player.index + 1} of ${article.sentence_count}`;
+}
+
+/* ---- progress --------------------------------------------------------- */
+
+let ticker = null;
+const fill = document.querySelector("#progress .fill");
+
+function startTicking() {
+  stopTicking();
+  ticker = setInterval(() => {
+    if (!article || player.state !== "playing") return;
+    const buffer = player.cache.get(player.index);
+    const within = buffer
+      ? Math.min(1, (audioContext().currentTime - player.startedAt) / buffer.duration)
+      : 0;
+    const done = (player.index + within) / article.sentence_count;
+    fill.style.width = `${(done * 100).toFixed(2)}%`;
+  }, 200);
+}
+
+function stopTicking() {
+  clearInterval(ticker);
+  ticker = null;
+}
+
+/** A new voice, engine or speed makes every rendered sentence stale. */
+function invalidateAudio() {
+  player.cache.clear();
+  player.inflight.clear();
+  const wasPlaying = player.state === "playing";
+  player.epoch++;
+  stopSource();
+  player.offset = 0;
+  if (wasPlaying) playCurrent();
+  else setState("idle");
+}
+
+function resetPlayer() {
+  player.epoch++;
+  stopSource();
+  stopTicking();
+  player.cache.clear();
+  player.inflight.clear();
+  player.index = 0;
+  player.offset = 0;
+  activeNode = null;
+  fill.style.width = "0%";
+  setState("idle");
+}
 
 function updateTransport() {
   const ready = Boolean(article);
@@ -350,9 +590,35 @@ function initEvents() {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && el.paste.value.trim()) loadText();
   });
 
-  el.engine.addEventListener("change", async () => { await loadVoices(); saveSettings(); });
-  el.voice.addEventListener("change", saveSettings);
-  el.speed.addEventListener("change", saveSettings);
+  $("play").addEventListener("click", toggle);
+  $("btn-back").addEventListener("click", () => seek(player.index - 1));
+  $("btn-fwd").addEventListener("click", () => seek(player.index + 1));
+
+  // Click any sentence to read from there.
+  el.article.addEventListener("click", (e) => {
+    const span = e.target.closest(".s");
+    if (!span) return;
+    const index = Number(span.dataset.i);
+    const wasIdle = player.state !== "playing";
+    seek(index);
+    if (wasIdle) playCurrent();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    const typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName);
+    if (typing || !article) return;
+    if (e.code === "Space") { e.preventDefault(); toggle(); }
+    else if (e.code === "ArrowRight") seek(player.index + 1);
+    else if (e.code === "ArrowLeft") seek(player.index - 1);
+  });
+
+  el.engine.addEventListener("change", async () => {
+    await loadVoices();
+    saveSettings();
+    invalidateAudio();
+  });
+  el.voice.addEventListener("change", () => { saveSettings(); invalidateAudio(); });
+  el.speed.addEventListener("change", () => { saveSettings(); invalidateAudio(); });
 
   // The global hotkey summons the window; read whatever is on the clipboard,
   // which is what it was always for.

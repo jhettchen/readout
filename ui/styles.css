@@ -317,6 +317,11 @@ input#url::placeholder { color: var(--text-muted); }
   border-radius: 4px;
   padding: 1px 0;
   transition: background-color .18s ease;
+  cursor: pointer;
+}
+/* Any sentence is a seek target; say so on hover without shouting. */
+.s:hover {
+  background: color-mix(in srgb, var(--highlight) 45%, transparent);
 }
 .s.active {
   background: var(--highlight);
