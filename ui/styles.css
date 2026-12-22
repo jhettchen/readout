@@ -119,21 +119,21 @@
   --page-blend: multiply;
 }
 
-/* Sepia with the warmth swung from brown to green, and the light let down
-   to what gets through the trees -- moss paper, deep forest ink, lichen for
-   the marked sentence. */
+/* The forest floor: damp earth and bark, ink the colour of wet soil, and
+   moss for the marked sentence. Darker and greener than sepia, so the two
+   browns stay apart. */
 :root[data-theme="forest"] {
-  --bg: #c3cea6;
-  --surface: #d3dcba;
-  --text: #1d2a19;
-  --text-muted: #46553a;
-  --border: #82936a;
-  --highlight: #a5bd74;
-  --highlight-text: #15200f;
-  --hover-fill: #b3c093;
-  --play-bg: #d3dcba;
-  --play-fg: #1d2a19;
-  --page-mark: #c0da84;
+  --bg: #a68e6b;
+  --surface: #bfaa86;
+  --text: #21170c;
+  --text-muted: #372815;
+  --border: #6f5a3a;
+  --highlight: #8b9a45;
+  --highlight-text: #151206;
+  --hover-fill: #97805d;
+  --play-bg: #bfaa86;
+  --play-fg: #21170c;
+  --page-mark: #b9c973;
   --page-blend: multiply;
 }
 

@@ -108,7 +108,7 @@ const SCHEMES = [
   ["reverse", "Reverse"],
   ["platinum", "Platinum"],
   ["sepia", "Sepia"],
-  ["forest", "Forest"],
+  ["forest", "Forest floor"],
   ["pink", "Pastel pink"],
   ["green", "Green screen"],
   ["amber", "Amber"],
