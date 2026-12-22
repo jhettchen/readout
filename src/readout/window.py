@@ -20,8 +20,10 @@ from AppKit import (
     NSColor,
     NSFont,
     NSImage,
+    NSImageSymbolConfiguration,
     NSMenu,
     NSMenuItem,
+    NSMutableParagraphStyle,
     NSOpenPanel,
     NSPopUpButton,
     NSScrollView,
@@ -65,7 +67,7 @@ _NSViewHeightSizable = 16
 _NSNoBorder = 0
 _NSRoundedBezelStyle = 1
 _NSImageOnly = 1
-_NSTextAlignmentCenter = 2
+_NSTextAlignmentCenter = 1  # AppKit: left=0, center=1, right=2
 _NSWindowTitleHidden = 1
 _NSVisualEffectMaterialWindowBackground = 12
 _NSVisualEffectBlendingModeBehindWindow = 0
@@ -74,10 +76,11 @@ _NSEventModifierFlagCommand = 1 << 20
 
 # Layout metrics. Origin is bottom-left, so "top" means a large y.
 _PAD = 24
-_CONTROL_ROW_H = 54  # source + voice controls, above the card
-_TRANSPORT_H = 104  # transport buttons + status line, below the card
-_MIN_SIZE = (620.0, 460.0)
-_PLACEHOLDER = "Drop a PDF, EPUB or Word file here —\nor paste text, or a URL."
+_CONTROL_ROW_H = 68  # source + voice controls, above the card
+_TRANSPORT_H = 112  # transport buttons + status line, below the card
+_MIN_SIZE = (640.0, 480.0)
+_MEASURE = 660.0  # max text column width; longer lines are tiring to read
+_PLACEHOLDER = "Drop a PDF, EPUB or Word file here\nor paste text, or a URL"
 
 
 def install_main_menu() -> None:
@@ -187,7 +190,7 @@ class ReaderWindow:
     def _build(self) -> None:
         install_main_menu()
 
-        W, H = 760, 660
+        W, H = 820, 700
         rect = NSMakeRect(0, 0, W, H)
         self._window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             rect, _STYLE_MASK, _NSBackingStoreBuffered, False
@@ -220,7 +223,7 @@ class ReaderWindow:
         centred = _NSViewMinXMargin | _NSViewMaxXMargin
 
         # --- Source + voice row, pinned to the top -------------------------
-        row_y = H - _CONTROL_ROW_H + 12
+        row_y = H - _CONTROL_ROW_H + 18
         self._browse_btn = self._text_button(
             content, "Open\u2026", NSMakeRect(_PAD, row_y, 86, 24), "browse:", top
         )
@@ -301,10 +304,15 @@ class ReaderWindow:
             content, "forward.end.fill", NSMakeRect(x, btn_y, sz, sz),
             "skipFwd:", centred, "Skip forward",
         )
-        self._stop_btn = self._symbol_button(
-            content, "stop.fill", NSMakeRect(W - _PAD - sz, btn_y, sz, sz),
-            "stop:", _NSViewMinXMargin, "Stop",
+        # A bare glyph alone in the corner read as a stray dot; label it so it
+        # is legible as a control, and keep it quiet so it doesn't compete
+        # with the primary button.
+        self._stop_btn = self._text_button(
+            content, "Stop", NSMakeRect(W - _PAD - 64, btn_y + 4, 64, 26),
+            "stop:", _NSViewMinXMargin,
         )
+        self._stop_btn.setBordered_(False)
+        self._stop_btn.setToolTip_("Stop playback")
 
         self._status = self._label(
             content, NSMakeRect(_PAD, 20, W - 2 * _PAD, 18), _NSViewWidthSizable, 12.0
@@ -328,6 +336,15 @@ class ReaderWindow:
         b = NSButton.alloc().initWithFrame_(frame)
         img = NSImage.imageWithSystemSymbolName_accessibilityDescription_(symbol, tip)
         if img is not None:
+            # Default symbols render small and timid at this size; ask for a
+            # larger point size so the transport reads as a real control set.
+            try:
+                cfg = NSImageSymbolConfiguration.configurationWithPointSize_weight_scale_(
+                    16.0, 0.0, 3
+                )
+                img = img.imageWithSymbolConfiguration_(cfg) or img
+            except Exception:  # noqa: BLE001 - sizing is cosmetic
+                pass
             b.setImage_(img)
             b.setImagePosition_(_NSImageOnly)
             b.setBordered_(False)
@@ -376,6 +393,10 @@ class ReaderWindow:
         if layer is not None:
             layer.setCornerRadius_(12.0)
             layer.setMasksToBounds_(True)
+            # A hairline keeps the card from dissolving into the backdrop,
+            # which in dark mode are only a few percent apart in luminance.
+            layer.setBorderWidth_(1.0)
+            layer.setBorderColor_(NSColor.separatorColor().CGColor())
 
         cw = max(frame.size.width - 16, 100)
         tv = NSTextView.alloc().initWithFrame_(NSMakeRect(0, 0, cw, frame.size.height))
@@ -384,12 +405,21 @@ class ReaderWindow:
         tv.setVerticallyResizable_(True)
         tv.setHorizontallyResizable_(False)
         tv.setAutoresizingMask_(_NSViewWidthSizable)
-        tv.setTextContainerInset_((22.0, 20.0))
+        tv.setTextContainerInset_((28.0, 26.0))
         tv.setRichText_(False)
         tv.setEditable_(True)
         tv.setSelectable_(True)
-        tv.setFont_(NSFont.systemFontOfSize_(15.0))
+        tv.setFont_(NSFont.systemFontOfSize_(16.0))
         tv.setDrawsBackground_(False)
+
+        # Looser leading: prose set solid is hard to follow at this width.
+        para = NSMutableParagraphStyle.alloc().init()
+        para.setLineSpacing_(5.0)
+        para.setParagraphSpacing_(10.0)
+        tv.setDefaultParagraphStyle_(para)
+        tv.setTypingAttributes_(
+            {"NSFont": NSFont.systemFontOfSize_(16.0), "NSParagraphStyle": para}
+        )
 
         scroll.setDocumentView_(tv)
         container.addSubview_(scroll)
@@ -475,7 +505,8 @@ class ReaderWindow:
             layer.setBorderWidth_(2.0)
             layer.setBorderColor_(NSColor.controlAccentColor().CGColor())
         else:
-            layer.setBorderWidth_(0.0)
+            layer.setBorderWidth_(1.0)  # back to the resting hairline
+            layer.setBorderColor_(NSColor.separatorColor().CGColor())
 
     def _load_file(self, path: str) -> None:
         self._set_status(f"Loading {_display_name(path)}\u2026")
@@ -539,6 +570,20 @@ class ReaderWindow:
     def _set_status(self, msg: str) -> None:
         self._status.setStringValue_(msg)
 
+    def _apply_measure(self) -> None:
+        """Keep the text column to a readable width on a wide window.
+
+        Full-bleed lines across an 1100px window are tiring to read, so the
+        container is padded symmetrically until the column is at most
+        _MEASURE wide. Recomputed on resize, but only written when it has
+        actually changed — refresh() runs five times a second and setting the
+        inset forces a relayout of the whole text.
+        """
+        width = self._scroll.frame().size.width
+        inset = max(28.0, (width - _MEASURE) / 2.0)
+        if abs(self._text.textContainerInset().width - inset) > 1.0:
+            self._text.setTextContainerInset_((inset, 26.0))
+
     def refresh(self) -> None:
         """Sync popups, transport, and placeholder with the app's state."""
         app = self.app
@@ -559,6 +604,7 @@ class ReaderWindow:
         self._primary_btn.setTitle_(
             "Pause" if state == "playing" else "Resume" if state == "paused" else "Read"
         )
+        self._apply_measure()
         has_text = bool(self._current_text().strip())
         self._placeholder.setHidden_(has_text)
         for b in (self._stop_btn, self._skipf_btn, self._skipb_btn):

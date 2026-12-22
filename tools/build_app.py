@@ -101,6 +101,15 @@ def build(dest_dir: Path) -> Path:
 
     build_icon(resources / "Readout.icns")
 
+    # Ad-hoc signature. An unsigned bundle has no stable code identity, so
+    # macOS can treat each rebuild as a different app and quietly drop the
+    # Accessibility grant the hotkey depends on.
+    signed = subprocess.run(
+        ["codesign", "--force", "--sign", "-", str(app)], capture_output=True, text=True
+    )
+    if signed.returncode != 0:
+        print("warning: ad-hoc signing failed:", signed.stderr.strip(), file=sys.stderr)
+
     # Nudge Launch Services so Finder and Spotlight notice it immediately.
     subprocess.run(
         ["/System/Library/Frameworks/CoreServices.framework/Frameworks/"
