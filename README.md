@@ -270,6 +270,17 @@ These environment variables are for development:
 - Word-level highlighting (Edge TTS can report it; Kokoro and `say` cannot)
 - Developer ID signing and notarization
 
+## Credits
+
+Readout was built with AI models. DeepSeek Pro wrote the original version, a
+menu-bar app that read selected text and documents aloud; that is everything
+in the first commit. Its speech engines and clipboard capture are still in use
+nearly unchanged. Claude, through Claude Code, has done the work since,
+including the desktop app, the document views and the library.
+
+(The first commit names Claude as co-author. That is a mistake: the code in it
+is DeepSeek's.)
+
 ## Licence
 
 Copyright (C) 2026 jhettchen. Readout is free software under the
