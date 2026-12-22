@@ -49,8 +49,14 @@ Scanned PDFs and copy-protected books can't be read.
 Readout was built with AI models. DeepSeek Pro wrote the original version, a
 menu-bar app that read selected text and documents aloud; that is everything
 in the first commit. Its speech engines and clipboard capture are still in use
-nearly unchanged. Claude, through Claude Code, has done the work since,
-including the desktop app, the document views and the library.
+nearly unchanged.
+
+Claude has done the work since, through Claude Code:
+
+- **Claude Opus 5** made the desktop app, the sentence-by-sentence reading, the
+  classic Mac look and the colour schemes.
+- **Claude Opus 5.6** made the PDF, EPUB and Word views, the library, the
+  sidebar, bookmarks and the icon.
 
 (The first commit names Claude as co-author. That is a mistake: the code in it
 is DeepSeek's.)
