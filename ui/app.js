@@ -197,7 +197,7 @@ function showStart() {
   el.scroll.classList.remove("has-player");
   el.start.style.display = "";
   el.btnNew.hidden = true;
-  el.docTitle.textContent = "";
+  el.docTitle.textContent = "Readout";
   hideStatus();
 }
 
