@@ -339,12 +339,12 @@ function setView(next) {
   el.chapterbar.hidden = !chaptered;
   el.scroll.classList.toggle("has-bar", paged || chaptered);
   pages.show(paged && view === "page");
-  $("zoom").style.visibility = view === "page" ? "" : "hidden";
   $("view-page").setAttribute("aria-pressed", view === "page");
   $("view-text").setAttribute("aria-pressed", view === "text");
   pinned = null;
   updatePagebar();
   updateContents();
+  updateZoom();
 }
 
 function switchView(next) {
@@ -430,7 +430,7 @@ function updatePagebar() {
   $("page-count").textContent = `of ${article.pages.length}`;
   $("page-prev").disabled = page <= 0;
   $("page-next").disabled = page >= last;
-  $("zoom-level").textContent = `${pages.percent}%`;
+  updateZoom();
 }
 
 /* ---- contents ---------------------------------------------------------- */
@@ -533,6 +533,91 @@ function initChapters() {
   });
 }
 
+/* ---- size -------------------------------------------------------------- */
+/*
+ * One control for whatever is on screen. PDF pages zoom; everything else has
+ * a text size, which the start screen shares. Both are remembered.
+ */
+
+const TEXT_SIZES = [0.7, 0.8, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2, 2.5, 3];
+let textSize = 1;
+
+/** Do something that rewraps the text, without moving the line being read.
+ *  The page view looks after itself. */
+function holdingLine(change) {
+  // At the very top there is nothing above to make up for.
+  const hold = article && !pages.shown && el.scroll.scrollTop > 2;
+  const reading = hold && player.state !== "idle" && sentenceVisible(player.index);
+  const node = hold ? sentenceNodes(reading ? player.index : firstInView())[0] : null;
+  const before = node?.getBoundingClientRect().top;
+  const was = pinned;
+  const kept = stillPinned();
+  change();
+  if (node) {
+    el.scroll.scrollBy({ top: node.getBoundingClientRect().top - before, behavior: "instant" });
+  }
+  if (kept) pin(was);
+}
+
+function setTextSize(size) {
+  textSize = size;
+  localStorage.setItem("readout.text", size);
+  holdingLine(() => document.documentElement.style.setProperty("--t", size));
+  updateZoom();
+  updateContents();
+  updateFollow();
+  // Where no bar shows the size, say it.
+  if (el.pagebar.hidden && el.chapterbar.hidden) say(`Text size ${percent(size)}`);
+}
+
+const percent = (n) => `${Math.round(n * 100)}%`;
+
+/** how: "in", "out", or "fit" for back to normal. */
+function zoom(how) {
+  if (pages.shown) {
+    if (how === "fit") pages.zoomFit();
+    else pages.zoomBy(how === "in" ? 1.2 : 1 / 1.2);
+    return;
+  }
+  const next = how === "fit" ? 1
+    : how === "in" ? TEXT_SIZES.find((s) => s > textSize)
+    : TEXT_SIZES.findLast((s) => s < textSize);
+  if (next) setTextSize(next);
+}
+
+function updateZoom() {
+  const paged = pages.shown;
+  for (const node of document.querySelectorAll(".zoom-level")) {
+    node.textContent = paged ? `${pages.percent}%` : percent(textSize);
+  }
+  for (const node of document.querySelectorAll(".zoom-fit")) {
+    node.textContent = paged ? "Fit" : "Reset";
+    node.title = paged ? "Fit to the window width (⌘0)" : "Back to the normal size (⌘0)";
+  }
+  if (paged) localStorage.setItem("readout.zoom", pages.fit ? "fit" : pages.scale);
+}
+
+function initZoom() {
+  const size = Number(localStorage.getItem("readout.text"));
+  if (TEXT_SIZES.includes(size)) {
+    textSize = size;
+    document.documentElement.style.setProperty("--t", size);
+  }
+  const scale = Number(localStorage.getItem("readout.zoom"));
+  if (scale > 0) Object.assign(pages, { fit: false, scale });
+
+  for (const node of document.querySelectorAll("[data-zoom]")) {
+    node.addEventListener("click", () => zoom(node.dataset.zoom));
+  }
+  document.addEventListener("keydown", (e) => {
+    if (!e.metaKey || e.ctrlKey || e.altKey) return;
+    const how = { "=": "in", "+": "in", "-": "out", _: "out", 0: "fit" }[e.key];
+    if (!how) return;
+    e.preventDefault();
+    zoom(how);
+  });
+}
+
 /* ---- sidebar ----------------------------------------------------------- */
 
 const side = new Sidebar({
@@ -553,19 +638,11 @@ const sideWanted = () => sideUseful && !narrow.matches
 
 function showSide(open) {
   if (open === sideOpen()) return;
-  // The text wraps differently beside it, so hold on to the line being read.
-  // The page view looks after itself.
-  const node = article && !pages.shown ? sentenceNodes(firstInView())[0] : null;
-  const before = node?.getBoundingClientRect().top;
-  const was = pinned;
-  const kept = stillPinned();
-  $("side").hidden = !open;
-  document.body.classList.toggle("has-side", open);
+  holdingLine(() => {
+    $("side").hidden = !open;
+    document.body.classList.toggle("has-side", open);
+  });
   $("btn-side").setAttribute("aria-pressed", open);
-  if (node) {
-    el.scroll.scrollBy({ top: node.getBoundingClientRect().top - before, behavior: "instant" });
-    if (kept) pin(was);
-  }
   if (open) side.follow(side.tab);
 }
 
@@ -595,9 +672,6 @@ function initPages() {
   $("view-text").addEventListener("click", () => switchView("text"));
   $("page-prev").addEventListener("click", () => goToPage(currentPage() - 1));
   $("page-next").addEventListener("click", () => goToPage(currentPage() + 1));
-  $("zoom-in").addEventListener("click", () => pages.zoomBy(1.2));
-  $("zoom-out").addEventListener("click", () => pages.zoomBy(1 / 1.2));
-  $("zoom-fit").addEventListener("click", () => pages.zoomFit());
   el.follow.addEventListener("click", () => reveal(player.index));
 
   // Select on click, not on focus: WebKit drops a selection made on focus
@@ -631,14 +705,6 @@ function initPages() {
     });
   });
 
-  document.addEventListener("keydown", (e) => {
-    if (!e.metaKey || !pages.shown) return;
-    if (e.key === "=" || e.key === "+") pages.zoomBy(1.2);
-    else if (e.key === "-") pages.zoomBy(1 / 1.2);
-    else if (e.key === "0") pages.zoomFit();
-    else return;
-    e.preventDefault();
-  });
 }
 
 /* ---- loading ---------------------------------------------------------- */
@@ -1207,6 +1273,7 @@ function initEvents() {
 async function boot() {
   initTheme();
   initPages();
+  initZoom();
   initChapters();
   initSide();
   initEvents();

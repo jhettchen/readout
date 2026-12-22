@@ -89,6 +89,7 @@ function picture(block) {
     img.width = block.width;
     img.height = block.height;
     img.style.aspectRatio = `${block.width} / ${block.height}`;
+    img.style.width = `calc(${block.width}px * var(--t))`; // grows with the text
     img.style.maxWidth = `min(100%, ${(85 * block.width) / block.height}vh)`;
   }
   img.dataset.image = block.image;

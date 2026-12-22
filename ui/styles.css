@@ -41,7 +41,9 @@
   --read-font: "New York", ui-serif, Iowan Old Style, Georgia, serif;
   --ui-font: Geneva, Verdana, Tahoma, system-ui, sans-serif;
   --mono-font: Monaco, ui-monospace, "SF Mono", Menlo, monospace;
-  --read-size: 20px;
+  /* Text size, as a multiple of normal: ⌘+ and ⌘−. */
+  --t: 1;
+  --read-size: calc(20px * var(--t));
   --measure: 34rem;
   --bar-h: 64px;
   /* Windows and fields are square; push buttons are the rounded rect that
@@ -401,7 +403,8 @@ body { --side: 0px; }
 
 /* ---- start screen ----------------------------------------------------- */
 #start {
-  min-height: calc(100vh - 40px);
+  zoom: var(--t);
+  min-height: calc((100vh - 40px) / var(--t));
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -624,7 +627,9 @@ input#url::placeholder { color: var(--text-muted); }
 /* ---- article ---------------------------------------------------------- */
 #article {
   display: none;
-  padding: 36px 0 64px;
+  /* The column widens with the type, keeping its lines the same length. */
+  max-width: calc(var(--measure) * var(--t) + 56px);
+  padding: 36px 28px 64px;
   user-select: text;
   cursor: auto;
 }
@@ -632,7 +637,7 @@ input#url::placeholder { color: var(--text-muted); }
 
 #article .doc-head {
   font-family: var(--mono-font);
-  font-size: 11px;
+  font-size: calc(11px * var(--t));
   letter-spacing: .04em;
   text-transform: uppercase;
   color: var(--text-muted);
@@ -648,10 +653,10 @@ input#url::placeholder { color: var(--text-muted); }
   line-height: 1.22;
   margin: 1.5em 0 .5em;
 }
-#article h1 { font-size: 29px; font-weight: 700; }
+#article h1 { font-size: calc(29px * var(--t)); font-weight: 700; }
 #article .doc-head + * { margin-top: 0; }
-#article h2 { font-size: 22px; font-weight: 700; }
-#article h3 { font-size: 18px; font-weight: 700; }
+#article h2 { font-size: calc(22px * var(--t)); font-weight: 700; }
+#article h3 { font-size: calc(18px * var(--t)); font-weight: 700; }
 
 #article p {
   font-family: var(--read-font);
@@ -707,7 +712,7 @@ input#url::placeholder { color: var(--text-muted); }
 }
 #article pre {
   font-family: var(--mono-font);
-  font-size: 13px;
+  font-size: calc(13px * var(--t));
   line-height: 1.5;
   margin: 0 0 1.4em;
   padding: 12px 14px;
@@ -715,7 +720,7 @@ input#url::placeholder { color: var(--text-muted); }
   overflow-x: auto;
 }
 #article p.caption, #article p.note {
-  font-size: 15px;
+  font-size: calc(15px * var(--t));
   line-height: 1.5;
   color: var(--text-muted);
 }
@@ -734,7 +739,7 @@ input#url::placeholder { color: var(--text-muted); }
 #article figure.failed img { display: none; }
 #article figure.failed::after {
   content: "This picture could not be shown";
-  font-size: 12px;
+  font-size: calc(12px * var(--t));
   color: var(--text-muted);
 }
 
@@ -743,7 +748,7 @@ input#url::placeholder { color: var(--text-muted); }
   border-collapse: collapse;
   min-width: 100%;
   font-family: var(--read-font);
-  font-size: 16px;
+  font-size: calc(16px * var(--t));
   line-height: 1.45;
 }
 #article td, #article th {
@@ -783,10 +788,10 @@ input#url::placeholder { color: var(--text-muted); }
   z-index: 35;
   font-size: 11px;
 }
-#pagebar button { font-size: 11px; }
+#pagebar button, #chapterbar button { font-size: 11px; }
 #pagebar button.icon, #chapterbar button.icon { width: 24px; height: 24px; }
 #pagebar button.icon svg, #chapterbar button.icon svg { width: 13px; height: 13px; }
-#chapter { width: min(360px, 52vw); max-width: none; }
+#chapter { width: min(360px, 38vw); max-width: none; }
 #chapter-count { font-family: var(--mono-font); color: var(--text-muted); }
 
 .segmented { display: inline-flex; justify-self: start; }
@@ -806,8 +811,8 @@ input#url::placeholder { color: var(--text-muted); }
 
 .pager, .zoom { display: flex; align-items: center; gap: 4px; }
 .zoom { justify-self: end; }
-#zoom-level { min-width: 40px; text-align: center; font-family: var(--mono-font); }
-#zoom-fit { padding: 3px 10px; margin-left: 4px; }
+.zoom-level { min-width: 40px; text-align: center; font-family: var(--mono-font); }
+.zoom-fit { padding: 3px 10px; margin-left: 4px; }
 #page-count { font-family: var(--mono-font); white-space: nowrap; margin-right: 2px; }
 #page-number {
   width: 44px;

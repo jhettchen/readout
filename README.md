@@ -86,6 +86,14 @@ under 720 points wide it stays closed until asked for, then covers the text
 and leaves once something is picked. Documents with neither pages nor
 headings have no sidebar.
 
+## Size
+
+**⌘+**, **⌘−** and **⌘0** resize whatever is on screen, as do the buttons at
+the top right of a document. PDF pages zoom, and ⌘0 fits them to the window.
+Books, Word files and other text change their text size, from 70% to 300%, and
+headings, tables and pictures grow with it; the start screen follows the same
+size. The line being read stays put, and both sizes are remembered.
+
 ## Supported formats
 
 | Source | Handled by |

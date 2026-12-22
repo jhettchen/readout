@@ -129,7 +129,7 @@ export class PageView {
 
   show(visible) {
     this.root.hidden = !visible;
-    if (visible && this.fit) this.rescale(this.fitScale());
+    if (visible) this.rescale(this.fit ? this.fitScale() : this.scale);
   }
 
   /* ---- images ---- */
