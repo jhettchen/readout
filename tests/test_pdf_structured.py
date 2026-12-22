@@ -180,3 +180,27 @@ def test_render_honours_width_and_caps_it(tmp_path):
     assert pymupdf.Pixmap(pdf.render(0, 99999)[0]).width == PdfFile.MAX_WIDTH
     with pytest.raises(ValueError, match="No page"):
         pdf.render(5, 900)
+
+
+def test_outline_gives_titles_levels_and_places(tmp_path):
+    doc = pymupdf.open()
+    for n in range(3):
+        doc.new_page().insert_text((72, 300), f"Heading {n}. Some text here.")
+    at = pymupdf.Point(72, 288)
+    doc.set_toc([
+        [1, "One", 1],
+        [2, "Two\r\n  and more", 2, {"kind": pymupdf.LINK_GOTO, "to": at}],
+        [1, "Elsewhere", -1, {"kind": pymupdf.LINK_URI, "uri": "https://example.com"}],
+        [1, "  ", 2],
+        [1, "Three", 3],
+    ], collapse=0)
+    doc.save(str(tmp_path / "o.pdf"))
+    marks = PdfFile(tmp_path / "o.pdf").article().outline
+    assert [(m.title, m.level, m.page) for m in marks] == [
+        ("One", 0, 0), ("Two and more", 1, 1), ("Three", 0, 2)]
+    assert marks[1].y == pytest.approx(288, abs=1)
+
+
+def test_no_outline_is_an_empty_one(tmp_path):
+    a = build(tmp_path / "a.pdf", lambda p, n: lines(p, 72, 100, ["Hello there."])).article()
+    assert a.outline == []

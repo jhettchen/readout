@@ -13,6 +13,7 @@
 import { PageView } from "./pages.js";
 import { LibraryShelf } from "./library.js";
 import { Pictures, renderBlocks } from "./render.js";
+import { Sidebar } from "./sidebar.js";
 
 const T = window.__TAURI__;
 const { invoke } = T.core;
@@ -259,7 +260,7 @@ function render(doc) {
 
   nodes = renderBlocks(el.article, doc);
   pictures.watch(el.article);
-  fillChapters();
+  fillContents();
 
   el.docTitle.textContent = doc.title;
   el.start.style.display = "none";
@@ -269,6 +270,9 @@ function render(doc) {
   resetPlayer();
   if (doc.pages.length) pages.open(doc, spans);
   else pages.close();
+  sideUseful = side.open({ pages: doc.pages, entries: contents });
+  $("btn-side").hidden = !sideUseful;
+  showSide(sideWanted());
   setView(doc.pages.length ? localStorage.getItem("readout.view") || "page" : "text");
   el.scroll.scrollTo({ top: 0, behavior: "instant" });
   el.scroll.focus({ preventScroll: true });
@@ -285,6 +289,12 @@ async function showStart() {
   article = null;
   spans = [];
   nodes = [];
+  contents = inOrder = [];
+  pinned = null;
+  side.close();
+  sideUseful = false;
+  showSide(false);
+  $("btn-side").hidden = true;
   pictures.clear();
   pages.close();
   pages.show(false);
@@ -317,7 +327,7 @@ const pages = new PageView({
   scroller: el.scroll,
   fetchPage: (n, width) => image(`/page?doc=${article.doc_id}&n=${n}&w=${width}`),
   onSentence: readFrom,
-  onChange: updatePagebar,
+  onChange: () => { updatePagebar(); updateContents(); },
 });
 
 function setView(next) {
@@ -332,8 +342,9 @@ function setView(next) {
   $("zoom").style.visibility = view === "page" ? "" : "hidden";
   $("view-page").setAttribute("aria-pressed", view === "page");
   $("view-text").setAttribute("aria-pressed", view === "text");
+  pinned = null;
   updatePagebar();
-  updateChapterbar();
+  updateContents();
 }
 
 function switchView(next) {
@@ -351,6 +362,7 @@ function switchView(next) {
 /** The page in view, counted from 0. The text view knows it by its blocks. */
 function currentPage() {
   if (view === "page") return pages.current;
+  if (stillPinned() && pinned.page !== undefined) return pinned.page;
   let page = 0;
   for (const node of el.article.children) {
     const first = node.dataset.page === undefined ? node.firstElementChild : node;
@@ -368,6 +380,9 @@ function goToPage(n) {
     .find((b) => Number(b.dataset.page) >= n);
   if (!node) return;
   scrollToTop(node);
+  pin({ page: Number(node.dataset.page) });
+  updatePagebar();
+  updateContents();
 }
 
 /** Height in the window that counts as "where you are". */
@@ -411,15 +426,43 @@ function updatePagebar() {
   const page = currentPage();
   const last = article.pages.length - 1;
   if (document.activeElement !== el.pageNumber) el.pageNumber.value = page + 1;
+  side.mark("pages", page);
   $("page-count").textContent = `of ${article.pages.length}`;
   $("page-prev").disabled = page <= 0;
   $("page-next").disabled = page >= last;
   $("zoom-level").textContent = `${pages.percent}%`;
 }
 
-/* ---- chapters ---------------------------------------------------------- */
+/* ---- contents ---------------------------------------------------------- */
+/*
+ * One list, from a book's chapters or a PDF's outline. The sidebar shows it,
+ * and the chapter bar too for books. Every entry has a block, and an outline's
+ * also has a page and a height on it, which the page view goes by.
+ */
 
-function fillChapters() {
+let contents = [];
+/** The entries' numbers in the order they come in the document. */
+let inOrder = [];
+
+/**
+ * What was last jumped to, and the scroll position that gave. It counts as
+ * where you are until something moves. Otherwise a chapter whose first
+ * sub-heading is just below would give way to it at once, and one too near
+ * the end to reach the top would never be current at all.
+ */
+let pinned = null;
+const pin = (what) => { pinned = { ...what, top: el.scroll.scrollTop }; };
+const stillPinned = () => pinned !== null
+  && Math.abs(el.scroll.scrollTop - pinned.top) <= 2;
+
+function fillContents() {
+  contents = article.pages.length ? article.outline.map(withBlock) : article.chapters;
+  const place = (c) => [c.page ?? 0, c.y ?? 0, c.block];
+  inOrder = contents.map((_, i) => i).sort((i, j) => {
+    const [a, b] = [place(contents[i]), place(contents[j])];
+    return a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || i - j;
+  });
+
   el.chapter.replaceChildren(...article.chapters.map((c, i) => {
     const option = document.createElement("option");
     option.value = i;
@@ -429,46 +472,121 @@ function fillChapters() {
   }));
 }
 
-/** The chapter in view, or -1 above the first one. */
-function currentChapter() {
+/** An outline entry with the block it leads to, for the text view. */
+function withBlock(entry) {
+  const plain = (t) => t.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, "");
+  const at = (b) => b.spans[0]?.rects[0] || [-1];
+  const title = plain(entry.title);
+  const own = article.blocks.filter((b) => at(b)[0] === entry.page);
+  const block = own.find((b) => title && plain(b.text).startsWith(title))
+    || own.find((b) => at(b)[4] > entry.y)
+    || article.blocks.find((b) => at(b)[0] > entry.page)
+    || article.blocks[article.blocks.length - 1];
+  return { ...entry, block: article.blocks.indexOf(block) };
+}
+
+/** The entry in view, or -1 above the first one. */
+function currentEntry() {
+  if (stillPinned() && pinned.entry !== undefined) return pinned.entry;
   const line = readingLine();
+  const top = ({ page, y, block }) => (pages.shown
+    ? pages.heightOf(page, y) : nodes[block].getBoundingClientRect().top);
   let lo = 0;
-  let hi = article.chapters.length; // first chapter that starts below the line
+  let hi = inOrder.length; // first entry that starts below the line
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (nodes[article.chapters[mid].block].getBoundingClientRect().top <= line) lo = mid + 1;
+    if (top(contents[inOrder[mid]]) <= line) lo = mid + 1;
     else hi = mid;
   }
-  return lo - 1;
+  return lo ? inOrder[lo - 1] : -1;
 }
 
-function goToChapter(n) {
-  const chapter = article.chapters[Math.max(0, Math.min(n, article.chapters.length - 1))];
-  scrollToTop(nodes[chapter.block]);
-  // The last chapter can be too short to reach the top of the window.
-  showChapter(article.chapters.indexOf(chapter));
-  updateFollow();
+function goToEntry(n) {
+  n = Math.max(0, Math.min(n, contents.length - 1));
+  const { page, y, block } = contents[n];
+  if (pages.shown) pages.goTo(page, y);
+  else scrollToTop(nodes[block]);
+  pin({ entry: n, page });
+  updatePagebar();
+  updateContents();
 }
 
-function showChapter(n) {
-  const last = article.chapters.length - 1;
+function updateContents() {
+  if (!article || !contents.length) return;
+  const n = currentEntry();
+  side.mark("contents", n);
+  if (el.chapterbar.hidden) return;
+  const last = contents.length - 1;
   el.chapter.value = Math.max(n, 0);
   $("chapter-count").textContent = `${Math.max(n, 0) + 1} of ${last + 1}`;
   $("chapter-prev").disabled = n <= 0;
   $("chapter-next").disabled = n >= last;
 }
 
-function updateChapterbar() {
-  if (!el.chapterbar.hidden) showChapter(currentChapter());
-}
-
 function initChapters() {
   const shown = () => Number(el.chapter.value);
-  $("chapter-prev").addEventListener("click", () => goToChapter(shown() - 1));
-  $("chapter-next").addEventListener("click", () => goToChapter(shown() + 1));
+  $("chapter-prev").addEventListener("click", () => goToEntry(shown() - 1));
+  $("chapter-next").addEventListener("click", () => goToEntry(shown() + 1));
   el.chapter.addEventListener("change", () => {
-    goToChapter(shown());
+    goToEntry(shown());
     el.scroll.focus({ preventScroll: true }); // so Space plays again
+  });
+}
+
+/* ---- sidebar ----------------------------------------------------------- */
+
+const side = new Sidebar({
+  root: $("side"),
+  tabs: { pages: $("side-pages"), contents: $("side-contents") },
+  fetchPage: (n, width) => image(`/page?doc=${article.doc_id}&n=${n}&w=${width}`),
+  onPage: (n, how) => { goToPage(n); chosen(how); },
+  onEntry: (n, how) => { goToEntry(n); chosen(how); },
+});
+
+/** Too narrow to share: the sidebar covers the text, and leaves once used. */
+const narrow = window.matchMedia("(max-width: 719px)");
+let sideUseful = false; // the document has something to put in it
+
+const sideOpen = () => !$("side").hidden;
+const sideWanted = () => sideUseful && !narrow.matches
+  && localStorage.getItem("readout.side") !== "closed";
+
+function showSide(open) {
+  if (open === sideOpen()) return;
+  // The text wraps differently beside it, so hold on to the line being read.
+  // The page view looks after itself.
+  const node = article && !pages.shown ? sentenceNodes(firstInView())[0] : null;
+  const before = node?.getBoundingClientRect().top;
+  const was = pinned;
+  const kept = stillPinned();
+  $("side").hidden = !open;
+  document.body.classList.toggle("has-side", open);
+  $("btn-side").setAttribute("aria-pressed", open);
+  if (node) {
+    el.scroll.scrollBy({ top: node.getBoundingClientRect().top - before, behavior: "instant" });
+    if (kept) pin(was);
+  }
+  if (open) side.follow(side.tab);
+}
+
+function toggleSide() {
+  if (!sideUseful) return;
+  const open = !sideOpen();
+  showSide(open);
+  if (!narrow.matches) localStorage.setItem("readout.side", open ? "open" : "closed");
+}
+
+function chosen({ keyboard }) {
+  if (narrow.matches) showSide(false);
+  if (narrow.matches || !keyboard) el.scroll.focus({ preventScroll: true }); // so Space plays
+}
+
+function initSide() {
+  $("btn-side").addEventListener("click", toggleSide);
+  narrow.addEventListener("change", () => { if (article) showSide(sideWanted()); });
+  document.addEventListener("keydown", (e) => {
+    // By code: Option turns the S into another letter.
+    if (e.metaKey && e.altKey && e.code === "KeyS") { e.preventDefault(); toggleSide(); }
   });
 }
 
@@ -509,7 +627,7 @@ function initPages() {
       queued = false;
       if (!article) return;
       updatePagebar();
-      updateChapterbar();
+      updateContents();
     });
   });
 
@@ -1046,7 +1164,10 @@ function initEvents() {
     else if (e.code === "ArrowRight") seek(player.index + 1);
     else if (e.code === "ArrowLeft") seek(player.index - 1);
     // Escape leaves the document, matching the control's own label.
-    else if (e.code === "Escape") showStart();
+    else if (e.code === "Escape") {
+      if (narrow.matches && sideOpen()) showSide(false);
+      else showStart();
+    }
   });
 
   el.engine.addEventListener("change", async () => {
@@ -1087,6 +1208,7 @@ async function boot() {
   initTheme();
   initPages();
   initChapters();
+  initSide();
   initEvents();
   try {
     sidecar = await invoke("sidecar_info");

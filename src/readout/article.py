@@ -79,6 +79,16 @@ class Chapter:
 
 
 @dataclass
+class Bookmark:
+    """An entry in a PDF's own outline."""
+
+    title: str
+    level: int  # nesting, from 0
+    page: int  # from 0
+    y: float  # points down that page; 0 for the top
+
+
+@dataclass
 class Article:
     title: str
     source: str
@@ -90,6 +100,7 @@ class Article:
     doc_id: str = ""  # also the handle for a book's images
     author: str = ""
     chapters: list[Chapter] = field(default_factory=list)
+    outline: list[Bookmark] = field(default_factory=list)  # PDFs only
     # Its entry in the library and the sentence to resume at. Empty and 0 for
     # pasted text, which is not remembered.
     library_id: str = ""

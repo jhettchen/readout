@@ -15,6 +15,7 @@ left out of the text, so they are never read aloud.
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 from collections import Counter
@@ -23,11 +24,13 @@ from pathlib import Path
 
 import pymupdf
 
-from .article import (HEADING, LIST_ITEM, PARAGRAPH, Article, Block, Span,
+from .article import (HEADING, LIST_ITEM, PARAGRAPH, Article, Block, Bookmark, Span,
                       _number)
 from .sentences import split_sentences
 from .sources import NoTextError
 from .sources.pdf import open_pdf
+
+log = logging.getLogger(__name__)
 
 # MuPDF is not thread-safe, and the sidecar serves each request on its own
 # thread. Everything that touches a pymupdf object holds this.
@@ -384,10 +387,31 @@ def _block(para: _Para, compounds: set[str]) -> Block | None:
     return Block(kind=para.kind, text=text, spans=spans, level=para.level)
 
 
+def _outline(doc: pymupdf.Document, dims: list[tuple[float, float]]) -> list[Bookmark]:
+    """The document's bookmarks. Call with PDF_LOCK held."""
+    try:
+        toc = doc.get_toc(simple=False)
+    except Exception as e:  # noqa: BLE001 - a broken outline is not a broken PDF
+        log.info("Unreadable outline: %s", e)
+        return []
+    out = []
+    for level, title, page, dest in toc:
+        title = " ".join(str(title).replace("\x00", "").split())
+        if not title or not 1 <= page <= len(dims):
+            continue  # a separator, or a link to a web page or another file
+        to = dest.get("to") if isinstance(dest, dict) else None
+        y = float(getattr(to, "y", 0) or 0)
+        if not 0 < y < dims[page - 1][1]:
+            y = 0.0
+        out.append(Bookmark(title, max(level - 1, 0), page - 1, round(y, 1)))
+    return out
+
+
 def article_from_pdf(doc: pymupdf.Document, source: str, title: str) -> Article:
     with PDF_LOCK:
         pages = [_page_lines(page, i) for i, page in enumerate(doc)]
         dims = [(page.rect.width, page.rect.height) for page in doc]
+        outline = _outline(doc, dims)
 
     weight: Counter = Counter()
     for ln in (ln for lines in pages for ln in lines):
@@ -408,6 +432,7 @@ def article_from_pdf(doc: pymupdf.Document, source: str, title: str) -> Article:
                  for ln in lines for w in ln.words if "-" in w.text[1:-1]}
     blocks = [b for b in (_block(p, compounds) for p in paras) if b is not None]
     return Article(title=title, source=source, kind="pdf", blocks=_number(blocks),
+                   outline=outline,
                    pages=[[round(w, 1), round(h, 1)] for w, h in dims])
 
 

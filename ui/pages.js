@@ -56,7 +56,9 @@ export class PageView {
       requestAnimationFrame(() => { queued = false; this.track(); });
     });
     new ResizeObserver(() => {
-      if (this.shown && this.fit) this.rescale(this.fitScale());
+      // By now the pages have already changed size, so go by where the middle
+      // of the window was before they did.
+      if (this.shown && this.fit) this.rescale(this.fitScale(), this.held);
     }).observe(scroller);
 
     // Trackpad pinch. WebKit reports it as gesture events, scale relative to
@@ -122,6 +124,7 @@ export class PageView {
     this.root.replaceChildren();
     this.active = this.hovered = -1;
     this.current = 0;
+    this.pin = this.held = null;
   }
 
   show(visible) {
@@ -200,13 +203,19 @@ export class PageView {
   zoomBy(factor) { this.zoomTo(this.scale * factor); }
   zoomTo(scale) { this.fit = false; this.rescale(clamp(scale, ZOOM_MIN, ZOOM_MAX)); }
 
-  rescale(scale) {
-    // Hold whatever is at the middle of the window where it is.
+  /** What is at the middle of the window: a page, and how far down it. */
+  middle() {
     const { top, height } = this.frame;
-    const middle = top + height / 2;
-    const page = this.pageAt(middle);
-    const before = page.node.getBoundingClientRect();
-    const held = (middle - before.top) / before.height;
+    const y = top + height / 2;
+    const page = this.pageAt(y);
+    const r = page.node.getBoundingClientRect();
+    return { page, part: (y - r.top) / r.height };
+  }
+
+  rescale(scale, held = this.middle()) {
+    // Hold whatever is at the middle of the window where it is.
+    const { page, part } = held || this.middle();
+    const { top, height } = this.frame;
 
     // Only now: this changes page sizes too, and would spoil the measurement.
     this.root.classList.toggle("fit", this.fit);
@@ -215,7 +224,7 @@ export class PageView {
 
     const after = page.node.getBoundingClientRect();
     this.scroller.scrollTo({
-      top: this.scroller.scrollTop + after.top + held * after.height - middle,
+      top: this.scroller.scrollTop + after.top + part * after.height - top - height / 2,
       left: (this.scroller.scrollWidth - this.scroller.clientWidth) / 2,
       behavior: "instant",
     });
@@ -246,18 +255,27 @@ export class PageView {
 
   track() {
     const { top, height } = this.frame;
-    this.current = this.pageAt(top + height * 0.35).n;
+    // A page that was asked for stays current until something moves, even if
+    // it was too near the end to come all the way up.
+    if (this.pin && Math.abs(this.scroller.scrollTop - this.pin.top) > 2) this.pin = null;
+    this.current = this.pin ? this.pin.n : this.pageAt(top + height * 0.35).n;
+    this.held = this.middle();
     this.onChange();
   }
 
-  goTo(n) {
+  /** Go to a page, or to a height on it given in points. */
+  goTo(n, y = 0) {
     const page = this.pages[clamp(n, 0, this.pages.length - 1)];
-    this.jump(this.scroller.scrollTop + page.node.getBoundingClientRect().top
-      - this.frame.top - 12);
-    // The last page can be too short to reach the top; it is still the one
-    // that was asked for.
-    this.current = page.n;
-    this.onChange();
+    this.jump(this.scroller.scrollTop + this.heightOf(page.n, y)
+      - this.frame.top - (y ? 24 : 12));
+    this.pin = { n: page.n, top: this.scroller.scrollTop };
+    this.track();
+  }
+
+  /** Where a height on a page is in the window. */
+  heightOf(n, y = 0) {
+    const r = this.pages[n].node.getBoundingClientRect();
+    return r.top + (y / this.pages[n].h) * r.height;
   }
 
   /** The first sentence on a page, or on the next page that has one. */
@@ -347,7 +365,7 @@ export class PageView {
     const at = this.place(index);
     if (!at) return;
     const s = this.scroller;
-    const { top, bottom, height } = this.frame;
+    const { top, bottom, height, left } = this.frame;
     const behavior = smooth ? "smooth" : "instant";
     if (at.top < top + 24 || at.bottom > bottom - 80) {
       const delta = at.top - top - height * 0.3;
@@ -355,8 +373,8 @@ export class PageView {
       s.scrollBy({ top: delta,
                    behavior: Math.abs(delta) > 2 * height ? "instant" : behavior });
     }
-    if (at.left < 0 || at.right > s.clientWidth) {
-      s.scrollBy({ left: at.left - 24, behavior: "instant" });
+    if (at.left < left || at.right > left + s.clientWidth) {
+      s.scrollBy({ left: at.left - left - 24, behavior: "instant" });
     }
   }
 }

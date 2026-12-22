@@ -75,6 +75,17 @@ again from its new place.
 - It holds the last 200, in `~/Library/Application Support/Readout/`:
   `library.json` and a `covers` folder. `READOUT_DATA` moves both.
 
+## The sidebar
+
+Beside a document is its table of contents, or for a PDF, small pictures of
+its pages. A PDF that carries its own outline has both, with a switch between
+them. Wherever you are is marked, and clicking an entry goes there.
+
+The button by "New", or ⌥⌘S, hides it, and that is remembered. In a window
+under 720 points wide it stays closed until asked for, then covers the text
+and leaves once something is picked. Documents with neither pages nor
+headings have no sidebar.
+
 ## Supported formats
 
 | Source | Handled by |
@@ -175,7 +186,7 @@ In development the Rust shell falls back to running the sidecar through
 A bundled sidecar always wins when one is present.
 
 ```bash
-uv run pytest                # 248 tests
+uv run pytest                # 250 tests
 uv run readout-sidecar       # run the backend alone; prints port and token
 ```
 
@@ -195,7 +206,8 @@ src/readout/        the sidecar
   capture.py        clipboard and selection
 ui/                 the frontend: index.html, styles.css, app.js;
                     render.js draws documents, pages.js the PDF pages,
-                    library.js the start screen's shelf
+                    library.js the start screen's shelf,
+                    sidebar.js the contents and page pictures
 src-tauri/          the Rust shell
 tools/              icon generation, release build
 tests/              pytest suite
