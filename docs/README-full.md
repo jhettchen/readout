@@ -178,7 +178,8 @@ to read and are refused.
 | **macOS `say`** | locally | Always available, no download, no network. |
 | **Edge TTS** | Microsoft's servers | 16 curated English voices. Sends the text being read. |
 
-Each engine remembers its own voice. Kokoro's model files are verified
+Readout starts on the Mac's own voices, which need no download. Each engine
+remembers its own voice. Kokoro's model files are verified
 against a pinned SHA-256 before being installed, and cached in
 `~/Library/Application Support/Readout/models`.
 
@@ -204,7 +205,8 @@ of which is onnxruntime and numpy inside the frozen sidecar. It is
 self-contained: running it needs no Python, no `uv` and no copy of this
 repository.
 
-It has been built and tested only on Apple silicon. It is signed ad-hoc, not
+It needs macOS 14 or later, and has been built and tested only on Apple
+silicon. It is signed ad-hoc, not
 with a Developer ID, so a copy sent to another Mac will be blocked at first;
 System Settings → Privacy & Security has the button to open it anyway.
 
@@ -236,7 +238,7 @@ In development the Rust shell falls back to running the sidecar through
 A bundled sidecar always wins when one is present.
 
 ```bash
-uv run pytest                # 257 tests
+uv run pytest                # 266 tests
 uv run readout-sidecar       # run the backend alone; prints port and token
 ```
 
@@ -261,7 +263,7 @@ ui/                 the frontend: index.html, styles.css, app.js;
                     sidebar.js the contents, page pictures and
                     bookmarks
 src-tauri/          the Rust shell
-tools/              icon generation, release build
+tools/              icon generation, release build, licence texts
 tests/              pytest suite
 ```
 

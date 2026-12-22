@@ -77,11 +77,18 @@ fn surface(app: &tauri::AppHandle) {
 }
 
 /// The checkout to run `uv run readout-sidecar` from, for a dev build. A
-/// bundled sidecar makes this irrelevant.
+/// bundled sidecar makes this irrelevant, and a release build leaves it out:
+/// the path is baked in, and names a folder on the machine that built it.
+#[cfg(debug_assertions)]
 fn project_root() -> Option<PathBuf> {
     // CARGO_MANIFEST_DIR is src-tauri/; the Python package is its parent.
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     manifest.parent().map(|p| p.to_path_buf())
+}
+
+#[cfg(not(debug_assertions))]
+fn project_root() -> Option<PathBuf> {
+    None
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

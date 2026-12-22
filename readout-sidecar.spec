@@ -8,6 +8,11 @@
 # dependency analyser does not see, and several packages load data files at
 # runtime that a naive freeze silently omits.
 
+import sys
+import sysconfig
+from importlib.util import find_spec
+from pathlib import Path
+
 from PyInstaller.utils.hooks import (
     collect_data_files,
     collect_dynamic_libs,
@@ -68,9 +73,18 @@ hiddenimports += [
     "numpy",
 ]
 
+# Python keeps a record of the folder it was installed in, which on a developer's
+# Mac is in their home folder and has their name in it. Freeze a copy without.
+SCRUBBED = Path("build/scrubbed").resolve()
+SCRUBBED.mkdir(parents=True, exist_ok=True)
+_record = sysconfig._get_sysconfigdata_name()
+(SCRUBBED / f"{_record}.py").write_text(
+    Path(find_spec(_record).origin).read_text()
+    .replace(sys.base_prefix, "/python").replace(str(Path.home()), "/home"))
+
 a = Analysis(
     ["tools/sidecar_main.py"],
-    pathex=["src"],
+    pathex=[str(SCRUBBED), "src"],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
@@ -82,6 +96,9 @@ a = Analysis(
               "pytest", "rumps", "AppKit", "Foundation", "objc", "pynput"],
     noarchive=False,
 )
+
+# Says which folder this checkout was in, on the machine that built it.
+a.datas = [d for d in a.datas if not d[0].endswith("direct_url.json")]
 
 pyz = PYZ(a.pure)
 

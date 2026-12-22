@@ -17,24 +17,42 @@ cd "$ROOT"
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
 
 DIST="build/dist/readout-sidecar/readout-sidecar"
-APP="src-tauri/target/release/bundle/macos/Readout.app"
+TARGET="aarch64-apple-darwin"
+APP="src-tauri/target/$TARGET/release/bundle/macos/Readout.app"
 
 needs_freeze() {
   [[ ! -x "$DIST" ]] && return 0
   [[ -n "$(find src readout-sidecar.spec tools/sidecar_main.py \
+             pyproject.toml README.md \
              -newer "$DIST" -print -quit 2>/dev/null)" ]]
 }
 
 if needs_freeze; then
   echo "==> Freezing the sidecar (this takes a couple of minutes)"
+  # The frozen copy carries readout's version and README as they were when it
+  # was last installed here, which can be long ago.
+  uv sync --quiet --reinstall-package readout
   uv run pyinstaller readout-sidecar.spec \
     --noconfirm --clean --distpath build/dist --workpath build/work
 else
   echo "==> Sidecar is up to date; skipping the freeze"
 fi
 
+echo "==> Collecting licences"
+uv run python tools/make_licences.py build/THIRD-PARTY-LICENSES.txt
+
+# The compiler writes source paths into the binary for its panic messages.
+# Shorten them, so the app does not name the home folder it was built in.
+# Naming a target keeps the flags off the compiler's own plug-ins, which macOS
+# has refused to load when they were built with them.
 echo "==> Building the app"
-( cd src-tauri && cargo tauri build --bundles app )
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo"$'\x1f'"--remap-path-prefix=$ROOT=/readout"
+( cd src-tauri && cargo tauri build --target "$TARGET" --bundles app )
+
+if grep -rlaF "$HOME" "$APP"; then
+  echo "==> Stopping: the files above contain the path of your home folder" >&2
+  exit 1
+fi
 
 # Ad-hoc signing, --deep so the frozen sidecar's own binaries are covered.
 # Without a stable signature macOS treats each rebuild as a new app and
