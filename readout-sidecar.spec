@@ -41,6 +41,14 @@ datas += collect_data_files("trafilatura")
 datas += collect_data_files("justext")
 datas += collect_data_files("courlan")
 
+# python-docx falls back on its own templates for a file that has no styles
+# part, which is how TextEdit saves Word documents.
+# It finds them by way of docx/parts/../templates, so docx/parts has to exist
+# as a folder too.
+datas += collect_data_files("docx")
+datas += collect_data_files("docx", include_py_files=True,
+                            includes=["parts/__init__.py"])
+
 hiddenimports += [
     "readout.engine",
     "readout.sources",
@@ -51,6 +59,8 @@ hiddenimports += [
     "readout.sources.web",
     "readout.web_structured",
     "readout.article",
+    "readout.richtext",
+    "readout.pdf_structured",
     "readout.sentences",
     "readout.models",
     "edge_tts",

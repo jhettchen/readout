@@ -13,7 +13,6 @@ const FULL_SIZE = 96 / 72; // CSS pixels per point at 100%
 const ZOOM_MIN = 0.3 * FULL_SIZE;
 const ZOOM_MAX = 4 * FULL_SIZE;
 const FIT_MAX = 2; // past this, fitting the width of a big window is too large
-const TOP = 74; // title bar and page bar, which cover the top of the scroller
 
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
@@ -74,6 +73,9 @@ export class PageView {
       this.zoomTo(from * e.scale);
     });
   }
+
+  /** The part of the window the pages are seen through. */
+  get frame() { return this.scroller.getBoundingClientRect(); }
 
   get shown() { return this.pages.length > 0 && !this.root.hidden; }
 
@@ -199,13 +201,15 @@ export class PageView {
   zoomTo(scale) { this.fit = false; this.rescale(clamp(scale, ZOOM_MIN, ZOOM_MAX)); }
 
   rescale(scale) {
-    this.root.classList.toggle("fit", this.fit);
     // Hold whatever is at the middle of the window where it is.
-    const middle = this.scroller.clientHeight / 2;
+    const { top, height } = this.frame;
+    const middle = top + height / 2;
     const page = this.pageAt(middle);
     const before = page.node.getBoundingClientRect();
     const held = (middle - before.top) / before.height;
 
+    // Only now: this changes page sizes too, and would spoil the measurement.
+    this.root.classList.toggle("fit", this.fit);
     this.scale = scale;
     this.root.style.setProperty("--k", scale);
 
@@ -241,13 +245,15 @@ export class PageView {
   }
 
   track() {
-    this.current = this.pageAt(this.scroller.clientHeight * 0.4).n;
+    const { top, height } = this.frame;
+    this.current = this.pageAt(top + height * 0.35).n;
     this.onChange();
   }
 
   goTo(n) {
     const page = this.pages[clamp(n, 0, this.pages.length - 1)];
-    this.jump(this.scroller.scrollTop + page.node.getBoundingClientRect().top - TOP - 12);
+    this.jump(this.scroller.scrollTop + page.node.getBoundingClientRect().top
+      - this.frame.top - 12);
     // The last page can be too short to reach the top; it is still the one
     // that was asked for.
     this.current = page.n;
@@ -325,7 +331,8 @@ export class PageView {
 
   isVisible(index) {
     const at = this.place(index);
-    return Boolean(at) && at.bottom > TOP && at.top < this.scroller.clientHeight - 64;
+    const { top, bottom } = this.frame;
+    return Boolean(at) && at.bottom > top && at.top < bottom;
   }
 
   /** Scroll a sentence into the comfortable part of the window. */
@@ -333,12 +340,13 @@ export class PageView {
     const at = this.place(index);
     if (!at) return;
     const s = this.scroller;
+    const { top, bottom, height } = this.frame;
     const behavior = smooth ? "smooth" : "instant";
-    if (at.top < TOP + 24 || at.bottom > s.clientHeight - 64 - 80) {
-      const delta = at.top - s.clientHeight * 0.35;
+    if (at.top < top + 24 || at.bottom > bottom - 80) {
+      const delta = at.top - top - height * 0.3;
       // Gliding past fifty pages is a blur; only glide when it is close.
       s.scrollBy({ top: delta,
-                   behavior: Math.abs(delta) > 2 * s.clientHeight ? "instant" : behavior });
+                   behavior: Math.abs(delta) > 2 * height ? "instant" : behavior });
     }
     if (at.left < 0 || at.right > s.clientWidth) {
       s.scrollBy({ left: at.left - 24, behavior: "instant" });

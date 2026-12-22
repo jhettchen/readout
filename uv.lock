@@ -1451,9 +1451,9 @@ version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },
-    { name = "ebooklib" },
     { name = "edge-tts" },
     { name = "kokoro-onnx" },
+    { name = "lxml" },
     { name = "miniaudio" },
     { name = "pymupdf" },
     { name = "python-docx" },
@@ -1463,6 +1463,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "ebooklib" },
     { name = "pyinstaller" },
     { name = "pyobjc-framework-cocoa" },
     { name = "pytest" },
@@ -1471,9 +1472,9 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.15.0" },
-    { name = "ebooklib", specifier = ">=0.20" },
     { name = "edge-tts", specifier = ">=7.3.1" },
     { name = "kokoro-onnx", specifier = ">=0.6.1" },
+    { name = "lxml", specifier = ">=6.0" },
     { name = "miniaudio", specifier = ">=1.71" },
     { name = "pymupdf", specifier = ">=1.28.2" },
     { name = "python-docx", specifier = ">=1.2.0" },
@@ -1483,6 +1484,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "ebooklib", specifier = ">=0.20" },
     { name = "pyinstaller", specifier = ">=6.11.0" },
     { name = "pyobjc-framework-cocoa", specifier = ">=10.0" },
     { name = "pytest", specifier = ">=8.4.0" },

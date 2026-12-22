@@ -69,7 +69,7 @@ keeps `"Is that so?" she asked.` together.
 | Pasted or typed text | — |
 | `.txt`, `.md` | built-in, with BOM/encoding detection |
 | `.pdf` | PyMuPDF |
-| `.epub` | ebooklib + BeautifulSoup |
+| `.epub` | built-in, with BeautifulSoup and lxml |
 | `.docx` | python-docx |
 | `.html`, URLs | trafilatura |
 
@@ -78,6 +78,18 @@ output is parsed into a small fixed set of block kinds, so no third-party
 HTML ever reaches the WebView. Reference markers like `[1]` and
 `[citation needed]` are stripped, since a reader's eye skips them but a voice
 would read them out.
+
+### Books and Word documents
+
+EPUB and `.docx` files keep their headings, bold and italics, pictures, lists
+and tables, set in Readout's own type.
+
+- A bar at the top moves between chapters. They come from a book's table of
+  contents, or from the headings when it has none and in Word.
+- A table is read a row at a time; numbered steps are read with their number.
+- Footnotes and the numbers pointing at them are shown but not read.
+- Not shown: footnotes in Word files, and pictures in Windows' EMF and WMF
+  formats. Copy-protected books are refused.
 
 ### PDFs
 
@@ -150,7 +162,7 @@ In development the Rust shell falls back to running the sidecar through
 A bundled sidecar always wins when one is present.
 
 ```bash
-uv run pytest                # 177 tests
+uv run pytest                # 225 tests
 uv run readout-sidecar       # run the backend alone; prints port and token
 ```
 
@@ -161,13 +173,14 @@ src/readout/        the sidecar
   sidecar.py        HTTP API
   sentences.py      sentence splitting
   article.py        the structured document the frontend renders
+  richtext.py       styled text, lists and tables, for EPUB and Word
   pdf_structured.py PDF layout to sentences, and page images
   engine.py         Kokoro / say / Edge
   models.py         Kokoro model download and verification
   sources/          PDF, EPUB, DOCX, HTML, text extraction
   capture.py        clipboard and selection
 ui/                 the frontend: index.html, styles.css, app.js;
-                    pages.js is the PDF page view
+                    render.js draws documents, pages.js the PDF pages
 src-tauri/          the Rust shell
 tools/              icon generation, release build
 tests/              pytest suite

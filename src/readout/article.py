@@ -24,7 +24,14 @@ HEADING = "heading"
 PARAGRAPH = "paragraph"
 QUOTE = "quote"
 LIST_ITEM = "list_item"
-KINDS = (HEADING, PARAGRAPH, QUOTE, LIST_ITEM)
+CAPTION = "caption"
+CODE = "code"
+NOTE = "note"  # a footnote: shown where it falls, never read aloud
+TABLE = "table"
+IMAGE = "image"
+RULE = "rule"
+KINDS = (HEADING, PARAGRAPH, QUOTE, LIST_ITEM, CAPTION, CODE, NOTE, TABLE,
+         IMAGE, RULE)
 
 
 @dataclass
@@ -32,7 +39,7 @@ class Span:
     """One sentence, addressed by index and locatable within its block."""
 
     index: int  # position in the article's reading order
-    text: str
+    text: str  # what is spoken; may leave out parts of the block's text
     start: int  # offset within the block's text
     end: int
     # Where the sentence sits on a paginated source, one box per printed line:
@@ -45,7 +52,30 @@ class Block:
     kind: str
     text: str
     spans: list[Span] = field(default_factory=list)
-    level: int = 0  # heading level, 1-6; 0 for everything else
+    level: int = 0  # heading level, 1-6; for a list item, how deep it nests
+    # Inline styling as [start, end, name] over the block's text. The names
+    # are richtext.MARKS; the frontend maps each to a tag of its own.
+    marks: list[list] = field(default_factory=list)
+    align: str = ""  # "center" or ""
+    # A list item's own label: "3.", "b)", "\u2022". Empty for a further
+    # paragraph of the same item, None when the source does not say.
+    marker: str | None = None
+    # Tables: one {"header": bool, "cells": [[start, end, colspan], ...]} per
+    # row, where the offsets locate each cell in the block's text.
+    rows: list[dict] = field(default_factory=list)
+    # Images: the id to ask the sidecar for, a description, and the size in
+    # CSS pixels (0 when unknown).
+    image: str = ""
+    alt: str = ""
+    width: int = 0
+    height: int = 0
+
+
+@dataclass
+class Chapter:
+    title: str
+    level: int  # nesting in the table of contents, from 0
+    block: int  # index of the block it starts at
 
 
 @dataclass
@@ -57,7 +87,9 @@ class Article:
     # [width, height] of each page in points, and the handle for fetching page
     # images from the sidecar. Both are empty for sources without pages.
     pages: list[list[float]] = field(default_factory=list)
-    doc_id: str = ""
+    doc_id: str = ""  # also the handle for a book's images
+    author: str = ""
+    chapters: list[Chapter] = field(default_factory=list)
 
     @property
     def sentences(self) -> list[Span]:

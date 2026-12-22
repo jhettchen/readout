@@ -11,6 +11,7 @@
  */
 
 import { PageView } from "./pages.js";
+import { Pictures, renderBlocks } from "./render.js";
 
 const T = window.__TAURI__;
 const { invoke } = T.core;
@@ -42,12 +43,16 @@ const el = {
   pagebar: $("pagebar"),
   pageNumber: $("page-number"),
   follow: $("follow"),
+  chapterbar: $("chapterbar"),
+  chapter: $("chapter"),
 };
 
 /** Current document, as the sidecar structured it. */
 let article = null;
 /** Its sentences in reading order; spans[i].index === i. */
 let spans = [];
+/** The element each block became, for finding chapters. */
+let nodes = [];
 let sidecar = null;
 let settings = { engine: "kokoro", voices: {}, speed: 1.0 };
 
@@ -150,62 +155,45 @@ function initTheme() {
 
 /* ---- rendering -------------------------------------------------------- */
 
-const TAG = { heading: "h2", paragraph: "p", quote: "blockquote", list_item: "li" };
+/** "about 12 min", "about 9 hr 40 min": minutes alone stop meaning much. */
+function duration(words) {
+  const mins = Math.max(1, Math.round(words / 200));
+  if (mins < 90) return `about ${mins} min`;
+  const left = Math.round((mins % 60) / 10) * 10;
+  const hours = Math.floor(mins / 60) + (left === 60 ? 1 : 0);
+  return `about ${hours} hr${left % 60 ? ` ${left} min` : ""}`;
+}
 
-/** Wrap each sentence in a span carrying its index, keeping the text between
- *  spans intact so spacing and punctuation survive. */
-function renderBlock(block) {
-  const tag = block.kind === "heading"
-    ? `h${Math.min(Math.max(block.level || 2, 1), 3)}`
-    : TAG[block.kind] || "p";
-  const node = document.createElement(tag);
-  const at = block.spans[0]?.rects[0];
-  if (at) node.dataset.page = at[0];
+const pictures = new Pictures({
+  scroller: el.scroll,
+  fetchImage: (id) => image(`/image?doc=${article.doc_id}&id=${encodeURIComponent(id)}`),
+});
 
-  let cursor = 0;
-  for (const span of block.spans) {
-    if (span.start > cursor) {
-      node.append(document.createTextNode(block.text.slice(cursor, span.start)));
-    }
-    const s = document.createElement("span");
-    s.className = "s";
-    s.dataset.i = span.index;
-    s.textContent = block.text.slice(span.start, span.end);
-    node.append(s);
-    cursor = span.end;
-  }
-  if (cursor < block.text.length) {
-    node.append(document.createTextNode(block.text.slice(cursor)));
-  }
-  return node;
+/** An image from the sidecar. An <img> cannot send the token itself. */
+async function image(path) {
+  const res = await api(path, { raw: true });
+  return new Blob([await res.arrayBuffer()], { type: res.headers.get("content-type") });
 }
 
 function render(doc) {
   article = doc;
   spans = doc.blocks.flatMap((b) => b.spans);
   el.article.replaceChildren();
+  pictures.clear();
 
   const head = document.createElement("div");
   head.className = "doc-head";
   const words = doc.word_count.toLocaleString();
-  const mins = Math.max(1, Math.round(doc.word_count / 200));
   const extent = doc.pages.length
     ? `${doc.pages.length} ${doc.pages.length === 1 ? "page" : "pages"} · ` : "";
-  head.textContent = `${doc.kind} · ${extent}${words} words · about ${mins} min`;
+  const author = doc.author ? `${doc.author} · ` : "";
+  head.textContent =
+    `${doc.kind} · ${author}${extent}${words} words · ${duration(doc.word_count)}`;
   el.article.append(head);
 
-  // Consecutive list items share one <ul>, so they read as a list.
-  let list = null;
-  for (const block of doc.blocks) {
-    const node = renderBlock(block);
-    if (block.kind === "list_item") {
-      if (!list) { list = document.createElement("ul"); el.article.append(list); }
-      list.append(node);
-    } else {
-      list = null;
-      el.article.append(node);
-    }
-  }
+  nodes = renderBlocks(el.article, doc);
+  pictures.watch(el.article);
+  fillChapters();
 
   el.docTitle.textContent = doc.title;
   el.start.style.display = "none";
@@ -227,10 +215,13 @@ function showStart() {
   resetPlayer();
   article = null;
   spans = [];
+  nodes = [];
+  pictures.clear();
   pages.close();
   pages.show(false);
   el.pagebar.hidden = true;
-  el.scroll.classList.remove("paged");
+  el.chapterbar.hidden = true;
+  el.scroll.classList.remove("has-bar");
   el.article.classList.remove("visible");
   el.player.classList.remove("visible");
   el.scroll.classList.remove("has-player");
@@ -252,10 +243,7 @@ let view = "text"; // page | text
 const pages = new PageView({
   root: $("pages"),
   scroller: el.scroll,
-  fetchPage: async (n, width) => {
-    const res = await api(`/page?doc=${article.doc_id}&n=${n}&w=${width}`, { raw: true });
-    return new Blob([await res.arrayBuffer()], { type: res.headers.get("content-type") });
-  },
+  fetchPage: (n, width) => image(`/page?doc=${article.doc_id}&n=${n}&w=${width}`),
   onSentence: readFrom,
   onChange: updatePagebar,
 });
@@ -264,13 +252,16 @@ function setView(next) {
   view = next;
   const paged = Boolean(article && article.pages.length);
   el.article.classList.toggle("visible", view === "text");
+  const chaptered = !paged && Boolean(article && article.chapters.length > 1);
   el.pagebar.hidden = !paged;
-  el.scroll.classList.toggle("paged", paged);
+  el.chapterbar.hidden = !chaptered;
+  el.scroll.classList.toggle("has-bar", paged || chaptered);
   pages.show(paged && view === "page");
   $("zoom").style.visibility = view === "page" ? "" : "hidden";
   $("view-page").setAttribute("aria-pressed", view === "page");
   $("view-text").setAttribute("aria-pressed", view === "text");
   updatePagebar();
+  updateChapterbar();
 }
 
 function switchView(next) {
@@ -282,7 +273,7 @@ function switchView(next) {
   const reading = player.state !== "idle" && spans[player.index].rects[0]?.[0] === page;
   if (!reading) return goToPage(page);
   if (view === "page") pages.reveal(player.index, false);
-  else sentenceNode(player.index)?.scrollIntoView({ block: "center", behavior: "instant" });
+  else sentenceNodes(player.index)[0]?.scrollIntoView({ block: "center", behavior: "instant" });
 }
 
 /** The page in view, counted from 0. The text view knows it by its blocks. */
@@ -292,7 +283,7 @@ function currentPage() {
   for (const node of el.article.children) {
     const first = node.dataset.page === undefined ? node.firstElementChild : node;
     if (first?.dataset.page === undefined) continue;
-    if (node.getBoundingClientRect().top > window.innerHeight * 0.4) break;
+    if (node.getBoundingClientRect().top > readingLine()) break;
     page = Number(first.dataset.page);
   }
   return page;
@@ -304,13 +295,39 @@ function goToPage(n) {
   const node = [...el.article.querySelectorAll("[data-page]")]
     .find((b) => Number(b.dataset.page) >= n);
   if (!node) return;
+  scrollToTop(node);
+}
+
+/** Height in the window that counts as "where you are". */
+function readingLine() {
+  const { top, height } = el.scroll.getBoundingClientRect();
+  return top + height * 0.35;
+}
+
+function scrollToTop(node) {
   el.scroll.scrollTo({
-    top: el.scroll.scrollTop + node.getBoundingClientRect().top - 96, behavior: "instant",
+    top: el.scroll.scrollTop + node.getBoundingClientRect().top
+      - el.scroll.getBoundingClientRect().top - 24,
+    behavior: "instant",
   });
 }
 
+function sentenceVisible(index) {
+  if (pages.shown) return pages.isVisible(index);
+  const all = sentenceNodes(index);
+  if (!all.length) return false;
+  const { top, bottom } = el.scroll.getBoundingClientRect();
+  return all[0].getBoundingClientRect().top < bottom
+    && all[all.length - 1].getBoundingClientRect().bottom > top;
+}
+
+function updateFollow() {
+  el.follow.hidden = !article || player.state === "idle" || sentenceVisible(player.index);
+}
+
 function updatePagebar() {
-  if (!article || !article.pages.length) { el.follow.hidden = true; return; }
+  updateFollow();
+  if (!article || !article.pages.length) return;
   const page = currentPage();
   const last = article.pages.length - 1;
   if (document.activeElement !== el.pageNumber) el.pageNumber.value = page + 1;
@@ -318,8 +335,61 @@ function updatePagebar() {
   $("page-prev").disabled = page <= 0;
   $("page-next").disabled = page >= last;
   $("zoom-level").textContent = `${pages.percent}%`;
-  el.follow.hidden = view !== "page" || player.state === "idle"
-    || pages.isVisible(player.index);
+}
+
+/* ---- chapters ---------------------------------------------------------- */
+
+function fillChapters() {
+  el.chapter.replaceChildren(...article.chapters.map((c, i) => {
+    const option = document.createElement("option");
+    option.value = i;
+    // A menu cannot indent, so nesting is drawn with spaces that hold.
+    option.textContent = "\u2003".repeat(Math.min(c.level, 3)) + c.title;
+    return option;
+  }));
+}
+
+/** The chapter in view, or -1 above the first one. */
+function currentChapter() {
+  const line = readingLine();
+  let lo = 0;
+  let hi = article.chapters.length; // first chapter that starts below the line
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (nodes[article.chapters[mid].block].getBoundingClientRect().top <= line) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
+
+function goToChapter(n) {
+  const chapter = article.chapters[Math.max(0, Math.min(n, article.chapters.length - 1))];
+  scrollToTop(nodes[chapter.block]);
+  // The last chapter can be too short to reach the top of the window.
+  showChapter(article.chapters.indexOf(chapter));
+  updateFollow();
+}
+
+function showChapter(n) {
+  const last = article.chapters.length - 1;
+  el.chapter.value = Math.max(n, 0);
+  $("chapter-count").textContent = `${Math.max(n, 0) + 1} of ${last + 1}`;
+  $("chapter-prev").disabled = n <= 0;
+  $("chapter-next").disabled = n >= last;
+}
+
+function updateChapterbar() {
+  if (!el.chapterbar.hidden) showChapter(currentChapter());
+}
+
+function initChapters() {
+  const shown = () => Number(el.chapter.value);
+  $("chapter-prev").addEventListener("click", () => goToChapter(shown() - 1));
+  $("chapter-next").addEventListener("click", () => goToChapter(shown() + 1));
+  el.chapter.addEventListener("change", () => {
+    goToChapter(shown());
+    el.scroll.focus({ preventScroll: true }); // so Space plays again
+  });
 }
 
 function initPages() {
@@ -330,7 +400,7 @@ function initPages() {
   $("zoom-in").addEventListener("click", () => pages.zoomBy(1.2));
   $("zoom-out").addEventListener("click", () => pages.zoomBy(1 / 1.2));
   $("zoom-fit").addEventListener("click", () => pages.zoomFit());
-  el.follow.addEventListener("click", () => pages.reveal(player.index));
+  el.follow.addEventListener("click", () => reveal(player.index));
 
   // Select on click, not on focus: WebKit drops a selection made on focus
   // when the mouse comes up, and typing then adds to the old number.
@@ -349,9 +419,14 @@ function initPages() {
 
   let queued = false;
   el.scroll.addEventListener("scroll", () => {
-    if (queued || view === "page" || !article || !article.pages.length) return;
+    if (queued || view === "page" || !article) return;
     queued = true;
-    requestAnimationFrame(() => { queued = false; updatePagebar(); });
+    requestAnimationFrame(() => {
+      queued = false;
+      if (!article) return;
+      updatePagebar();
+      updateChapterbar();
+    });
   });
 
   document.addEventListener("keydown", (e) => {
@@ -579,10 +654,7 @@ async function toggle() {
   } else {
     // Nothing read yet and a later page on screen: start with what is being
     // looked at, not with the title page.
-    if (player.state === "idle" && player.index === 0 && view === "page"
-        && pages.current > 0) {
-      player.index = Math.max(0, pages.firstSentence(pages.current));
-    }
+    if (player.state === "idle" && player.index === 0) player.index = firstInView();
     playCurrent();
   }
 }
@@ -598,6 +670,24 @@ function seek(index) {
   else { highlight(target); updateNow(); }
 }
 
+/** The sentence to begin with, given what is on screen. */
+function firstInView() {
+  if (pages.shown) {
+    return pages.current > 0 ? Math.max(0, pages.firstSentence(pages.current)) : 0;
+  }
+  if (sentenceVisible(0)) return 0;
+  const { top } = el.scroll.getBoundingClientRect();
+  const all = el.article.querySelectorAll(".s");
+  let lo = 0;
+  let hi = all.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (all[mid].getBoundingClientRect().top < top) lo = mid + 1;
+    else hi = mid;
+  }
+  return all.length ? Number(all[lo].dataset.i) : 0;
+}
+
 /** Start reading at a sentence, as clicking one does. */
 async function readFrom(index) {
   const wasPlaying = player.state === "playing";
@@ -607,38 +697,39 @@ async function readFrom(index) {
 
 /* ---- highlight -------------------------------------------------------- */
 
-let activeNode = null;
+let activeNodes = [];
 
-const sentenceNode = (index) => el.article.querySelector(`.s[data-i="${index}"]`);
+/** Every piece of a sentence. More than one when it is a table row. */
+const sentenceNodes = (index) => [...el.article.querySelectorAll(`.s[data-i="${index}"]`)];
 
 /** Mark a sentence and bring it into view. When the voice merely `advancing`
- *  finds you have scrolled off to look at something else, the page view stays
- *  put and offers a way back instead of pulling you along. */
+ *  finds you have scrolled off to look at something else, the page stays put
+ *  and offers a way back instead of pulling you along. */
 function highlight(index, { advancing = false } = {}) {
-  if (activeNode) activeNode.classList.remove("active");
-  activeNode = index < 0 ? null : sentenceNode(index);
-  if (activeNode) activeNode.classList.add("active");
-
-  if (pages.shown) {
-    const following = !advancing || pages.isVisible(pages.active);
-    pages.mark(index);
-    if (following && index >= 0) pages.reveal(index);
-    updateNow();
-    updatePagebar();
-    return;
-  }
+  const following = !advancing || !activeNodes.length || sentenceVisible(index - 1);
+  for (const n of activeNodes) n.classList.remove("active");
+  activeNodes = index < 0 ? [] : sentenceNodes(index);
+  for (const n of activeNodes) n.classList.add("active");
   pages.mark(index);
-  if (!activeNode) { updateNow(); return; }
-
-  // Keep the spoken line in the comfortable middle of the window rather than
-  // letting it ride the bottom edge above the player bar.
-  const box = activeNode.getBoundingClientRect();
-  const topLimit = 96;
-  const bottomLimit = window.innerHeight - 76 - 80;
-  if (box.top < topLimit || box.bottom > bottomLimit) {
-    el.scroll.scrollTop += box.top - window.innerHeight * 0.38;
-  }
+  if (following && index >= 0) reveal(index);
   updateNow();
+  updatePagebar();
+}
+
+/** Bring a sentence into the comfortable middle of the window, rather than
+ *  letting it ride the bottom edge above the player bar. */
+function reveal(index) {
+  if (pages.shown) return pages.reveal(index);
+  const all = sentenceNodes(index);
+  if (!all.length) return;
+  const { top, bottom, height } = el.scroll.getBoundingClientRect();
+  const first = all[0].getBoundingClientRect();
+  const last = all[all.length - 1].getBoundingClientRect();
+  if (first.top >= top + 24 && last.bottom <= bottom - 80) return;
+  const delta = first.top - top - height * 0.3;
+  el.scroll.scrollBy({
+    top: delta, behavior: Math.abs(delta) > 2 * height ? "instant" : "smooth",
+  });
 }
 
 function updateNow() {
@@ -690,7 +781,7 @@ function resetPlayer() {
   player.inflight.clear();
   player.index = 0;
   player.offset = 0;
-  activeNode = null;
+  activeNodes = [];
   fill.style.width = "0%";
   setState("idle");
 }
@@ -909,6 +1000,7 @@ function initEvents() {
 async function boot() {
   initTheme();
   initPages();
+  initChapters();
   initEvents();
   try {
     sidecar = await invoke("sidecar_info");

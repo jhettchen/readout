@@ -70,6 +70,7 @@
 /* Black on white, reversed. Classic Mac OS had no dark mode; inverting the
    single bit is the honest way to provide one. */
 :root[data-theme="reverse"] {
+  color-scheme: dark; /* scrollbars and menus */
   --bg: #000000;
   --surface: #000000;
   --text: #ffffff;
@@ -134,6 +135,7 @@
 
 /* P1 phosphor on a dead screen. */
 :root[data-theme="green"] {
+  color-scheme: dark; /* scrollbars and menus */
   --bg: #0a140e;
   --surface: #0a140e;
   --text: #74e68c;
@@ -150,6 +152,7 @@
 
 /* The amber terminal. */
 :root[data-theme="amber"] {
+  color-scheme: dark; /* scrollbars and menus */
   --bg: #140e05;
   --surface: #140e05;
   --text: #ffb648;
@@ -294,16 +297,18 @@ button.icon:hover:not(:disabled) {
 button.icon svg { width: 16px; height: 16px; }
 
 /* ---- layout ----------------------------------------------------------- */
+/* Fills the gap between the bars rather than running underneath them, or the
+   ends of its scrollbar would be hidden. */
 #scroll {
   position: absolute;
-  inset: 0;
+  inset: 40px 0 0 0;
   background: var(--surface);
   overflow-y: auto;
-  padding-top: 40px;
   scroll-behavior: smooth;
+  outline: none;
 }
-
-#scroll.has-player { padding-bottom: var(--bar-h); }
+#scroll.has-bar { top: 74px; }
+#scroll.has-player { bottom: var(--bar-h); }
 
 .wrap {
   max-width: var(--measure);
@@ -442,7 +447,8 @@ input#url::placeholder { color: var(--text-muted); }
   line-height: 1.22;
   margin: 1.5em 0 .5em;
 }
-#article h1 { font-size: 29px; font-weight: 700; margin-top: 0; }
+#article h1 { font-size: 29px; font-weight: 700; }
+#article .doc-head + * { margin-top: 0; }
 #article h2 { font-size: 22px; font-weight: 700; }
 #article h3 { font-size: 18px; font-weight: 700; }
 
@@ -463,13 +469,90 @@ input#url::placeholder { color: var(--text-muted); }
   font-style: italic;
 }
 
+#article p, #article li, #article blockquote, #article h1, #article h2,
+#article h3, #article td, #article th {
+  white-space: pre-line; /* line breaks in verse and addresses */
+  overflow-wrap: break-word;
+}
+
+/* Labels are drawn rather than left to the list: Word and books number their
+   lists in ways a browser cannot, and the label has to match the source. */
+#article ul { list-style: none; padding: 0; margin: 0 0 1.05em; }
 #article li {
+  position: relative;
   font-family: var(--read-font);
   font-size: var(--read-size);
   line-height: 1.6;
   margin: 0 0 .5em;
+  padding-left: calc(1.7em + var(--depth, 0) * 1.7em);
 }
-#article ul { padding-left: 1.2em; margin: 0 0 1.05em; }
+#article li .marker {
+  position: absolute;
+  /* Hung from the text's edge, so a long label grows away from it. */
+  right: calc(100% - 1.35em - var(--depth, 0) * 1.7em);
+  white-space: nowrap;
+  user-select: none;
+}
+
+#article .center { text-align: center; }
+#article .chapter-start { margin-top: 3.4em; }
+#article sup, #article sub { font-size: .7em; line-height: 0; }
+#article code { font-family: var(--mono-font); font-size: .82em; }
+#article hr {
+  width: 30%;
+  margin: 2em auto;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+#article pre {
+  font-family: var(--mono-font);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0 0 1.4em;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  overflow-x: auto;
+}
+#article p.caption, #article p.note {
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+#article p.caption { text-align: center; margin-top: -.4em; }
+#article p.note { border-left: 1px solid var(--border); padding-left: 12px; }
+
+#article figure { margin: 1.6em 0; text-align: center; }
+#article figure img {
+  max-width: 100%; /* tightened per picture, so a tall one fits the window */
+  height: auto;
+  /* Pictures are drawn for white paper; a transparent one would vanish on a
+     dark scheme. */
+  background: #ffffff;
+}
+#article figure img:not([src]) { background: var(--hover-fill); }
+#article figure.failed img { display: none; }
+#article figure.failed::after {
+  content: "This picture could not be shown";
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+#article .table { overflow-x: auto; margin: 0 0 1.6em; }
+#article table {
+  border-collapse: collapse;
+  min-width: 100%;
+  font-family: var(--read-font);
+  font-size: 16px;
+  line-height: 1.45;
+}
+#article td, #article th {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+#article th { font-weight: 700; background: var(--hover-fill); }
+#article .num { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* Sentence spans: the unit the player highlights. The active one reverses
    out, which is how the Mac has shown a selection since 1984 -- and with
@@ -485,8 +568,8 @@ input#url::placeholder { color: var(--text-muted); }
   box-shadow: 0 0 0 2px var(--highlight);
 }
 
-/* ---- page view -------------------------------------------------------- */
-#pagebar {
+/* ---- page view and chapters -------------------------------------------- */
+#pagebar, #chapterbar {
   position: fixed;
   inset: 40px 0 auto 0;
   height: 34px;
@@ -500,8 +583,10 @@ input#url::placeholder { color: var(--text-muted); }
   font-size: 11px;
 }
 #pagebar button { font-size: 11px; }
-#pagebar button.icon { width: 24px; height: 24px; }
-#pagebar button.icon svg { width: 13px; height: 13px; }
+#pagebar button.icon, #chapterbar button.icon { width: 24px; height: 24px; }
+#pagebar button.icon svg, #chapterbar button.icon svg { width: 13px; height: 13px; }
+#chapter { width: min(360px, 52vw); max-width: none; }
+#chapter-count { font-family: var(--mono-font); color: var(--text-muted); }
 
 .segmented { display: inline-flex; justify-self: start; }
 .segmented button { padding: 3px 12px; border-radius: 0; }
@@ -538,9 +623,6 @@ input#url::placeholder { color: var(--text-muted); }
   cursor: auto;
 }
 #page-number:focus { box-shadow: inset 0 0 0 1px var(--text); }
-
-#scroll { outline: none; }
-#scroll.paged { padding-top: 74px; }
 
 /* The desk the pages lie on. As wide as the widest page, so zooming in gives
    a horizontal scroll rather than clipping the left edge. */

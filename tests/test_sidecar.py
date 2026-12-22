@@ -289,7 +289,7 @@ class TestPdfPages:
 
     def test_old_documents_are_closed(self, server, pdf_path):
         ids = [call(server, "/document", {"path": pdf_path})[1]["doc_id"] for _ in range(4)]
-        assert list(server.pdfs._files) == ids[-2:]
+        assert list(server.documents._files) == ids[-2:]
 
     def test_parallel_page_requests(self, server, pdf_path):
         """MuPDF is not thread-safe; the server is threaded."""
@@ -299,3 +299,27 @@ class TestPdfPages:
             got = list(pool.map(lambda i: call(
                 server, f"/page?doc={d['doc_id']}&n={i % 3}&w=500", raw=True)[1], range(24)))
         assert len({bytes(g) for g in got}) == 3
+
+
+class TestDocumentImages:
+    @pytest.fixture
+    def opened(self, server, tmp_path):
+        import docx
+        from test_docx_structured import png
+        d = docx.Document()
+        d.add_paragraph("A picture follows.")
+        d.add_picture(png())
+        d.save(str(tmp_path / "d.docx"))
+        return call(server, "/document", {"path": str(tmp_path / "d.docx")})[1]
+
+    def test_picture_is_served_by_document_and_name(self, server, opened):
+        name = opened["blocks"][1]["image"]
+        r, body = call(server, f"/image?doc={opened['doc_id']}&id={name}", raw=True)
+        assert r.headers["Content-Type"] == "image/png" and body[:4] == b"\x89PNG"
+
+    @pytest.mark.parametrize("path", ["/image?doc={}&id=word/document.xml", "/image?doc={}",
+                                      "/page?doc={}&n=0"])
+    def test_nothing_else_is(self, server, opened, path):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call(server, path.format(opened["doc_id"]))
+        assert e.value.code == 400

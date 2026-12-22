@@ -40,6 +40,8 @@ from .log import setup_logging
 from . import models
 from .pdf_structured import PdfFile
 from .sources import SourceError, from_file, from_url
+from .sources.docx import DocxFile
+from .sources.epub import EpubFile
 from .web_structured import structured_from_html_file, structured_from_url
 
 log = logging.getLogger(__name__)
@@ -113,33 +115,34 @@ def _synthesize(engine, text: str, voice: str, speed: float) -> tuple[bytes, flo
     return _wav_bytes(samples, rate), (samples.size / float(rate))
 
 
-class OpenPdfs:
-    """PDFs the UI is showing, so page images need not reopen the file.
+class OpenDocuments:
+    """Files the UI is showing, so page images and a book's pictures need not
+    reopen them.
 
-    Pages are asked for by an id issued here, never by path.
+    They are asked for by an id issued here, never by path.
     """
 
     KEEP = 2  # the current document, and the last one while its requests drain
 
     def __init__(self) -> None:
-        self._files: dict[str, PdfFile] = {}
+        self._files: dict[str, PdfFile | EpubFile | DocxFile] = {}
         self._lock = threading.Lock()
 
-    def add(self, pdf: PdfFile) -> str:
+    def add(self, opened: PdfFile | EpubFile | DocxFile) -> str:
         doc_id = secrets.token_urlsafe(8)
         with self._lock:
-            self._files[doc_id] = pdf
+            self._files[doc_id] = opened
             stale = [self._files.pop(k) for k in list(self._files)[:-self.KEEP]]
         for old in stale:
             old.close()
         return doc_id
 
-    def get(self, doc_id: str) -> PdfFile:
+    def get(self, doc_id: str) -> PdfFile | EpubFile | DocxFile:
         with self._lock:
-            pdf = self._files.get(doc_id)
-        if pdf is None:
+            opened = self._files.get(doc_id)
+        if opened is None:
             raise ValueError("That document is no longer open")
-        return pdf
+        return opened
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -201,9 +204,17 @@ class Handler(BaseHTTPRequestHandler):
                                         "voices": self.server.engines.voices(eid)})
             if route.path == "/page":
                 q = {k: v[0] for k, v in parse_qs(route.query).items()}
-                image, kind = self.server.pdfs.get(q.get("doc", "")).render(
-                    int(q.get("n", 0)), int(q.get("w", 1200)))
+                pdf = self.server.documents.get(q.get("doc", ""))
+                if not isinstance(pdf, PdfFile):
+                    raise ValueError("That document has no pages")
+                image, kind = pdf.render(int(q.get("n", 0)), int(q.get("w", 1200)))
                 return self._send(200, image, kind)
+            if route.path == "/image":
+                q = {k: v[0] for k, v in parse_qs(route.query).items()}
+                book = self.server.documents.get(q.get("doc", ""))
+                if isinstance(book, PdfFile):
+                    raise ValueError("No such image in this document")
+                return self._send(200, *book.asset(q.get("id", "")))
             if route.path == "/config":
                 return self._json(200, config.load_config())
             if route.path == "/selection":
@@ -270,21 +281,22 @@ class Handler(BaseHTTPRequestHandler):
             if path.lower().endswith((".html", ".htm")):
                 xml, title = structured_from_html_file(path)
                 return from_trafilatura_xml(xml, source=path, title=title)
-            if path.lower().endswith(".pdf"):
-                return self._pdf(path)
+            for ending, reader in ((".pdf", PdfFile), (".epub", EpubFile),
+                                   (".docx", DocxFile)):
+                if path.lower().endswith(ending):
+                    return self._open(reader(path))
             return from_document(from_file(path))
         if body.get("text"):
             return from_text(str(body["text"]), source="Pasted text", kind="text")
         raise ValueError("Provide one of: text, path, url")
 
-    def _pdf(self, path: str) -> Article:
-        pdf = PdfFile(path)
+    def _open(self, opened: PdfFile | EpubFile | DocxFile) -> Article:
         try:
-            article = pdf.article()
+            article = opened.article()
         except Exception:
-            pdf.close()
+            opened.close()
             raise
-        article.doc_id = self.server.pdfs.add(pdf)
+        article.doc_id = self.server.documents.add(opened)
         return article
 
     def _synthesize(self, body: dict) -> None:
@@ -321,7 +333,7 @@ class Sidecar(ThreadingHTTPServer):
         super().__init__((host, port), Handler)
         self.token = token or secrets.token_urlsafe(32)
         self.engines = EngineCache()
-        self.pdfs = OpenPdfs()
+        self.documents = OpenDocuments()
 
     @property
     def port(self) -> int:
