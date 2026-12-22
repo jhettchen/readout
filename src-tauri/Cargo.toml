@@ -3,6 +3,7 @@ name = "readout"
 version = "0.2.0"
 description = "Readout - read anything aloud"
 authors = ["jhettchen"]
+license = "AGPL-3.0-or-later"
 edition = "2021"
 rust-version = "1.77"
 

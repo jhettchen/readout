@@ -1,11 +1,16 @@
 # Readout
 
-A desktop app for macOS that reads things aloud: pasted text, documents, or
-a web article fetched from a URL. It highlights each sentence as it speaks
-it, and you can click any sentence to start reading from there.
+A desktop app for macOS that opens PDFs, EPUBs, Word documents and web
+articles, and reads them aloud. Documents keep their own look: PDFs show their
+real pages, and books keep their chapters, pictures and formatting. Each
+sentence is highlighted as it is spoken, and clicking any sentence starts
+reading from there.
 
-Three voices are available — a local neural voice, macOS's own, and Microsoft
-Edge's cloud voices — and the app works offline with the first two.
+There is a library that reopens everything where you stopped, a sidebar for
+finding your way around, and eight colour schemes.
+
+Speech comes from one of three engines: a local neural one, macOS's own
+voices, or Microsoft Edge's cloud voices. The first two work offline.
 
 ## How it works
 
@@ -35,8 +40,11 @@ two talk over HTTP on a loopback port, behind a bearer token.
 The port and token are passed to the Rust side as a single JSON line on the
 sidecar's stdout. They are never written to disk or put on a command line,
 where other processes on the machine could read them. The WebView reaches
-the sidecar through Tauri's HTTP plugin, scoped to `127.0.0.1` — page code
-cannot reach anything else, so a document cannot leave the machine.
+the sidecar through Tauri's HTTP plugin, which is scoped to `127.0.0.1`.
+
+Documents are opened and read on your Mac. Text leaves it only with the Edge
+engine, which sends each sentence to Microsoft to be spoken. The only other
+connections are fetching a link you paste and downloading the Kokoro model.
 
 The sidecar also exits on its own if the app dies without cleaning up: it
 holds a stdin pipe the parent never writes to, and reads EOF when the parent
@@ -93,6 +101,13 @@ the top right of a document. PDF pages zoom, and ⌘0 fits them to the window.
 Books, Word files and other text change their text size, from 70% to 300%, and
 headings, tables and pictures grow with it; the start screen follows the same
 size. The line being read stays put, and both sizes are remembered.
+
+## Colours
+
+Eight schemes, from the menu at the top right: Black & white, Reverse,
+Platinum, Sepia, Forest, Green screen, Amber and Game Boy. Until one is
+chosen, it follows the system between the first two. PDF pages keep their own
+colours in all of them.
 
 ## Supported formats
 
@@ -154,8 +169,14 @@ against a pinned SHA-256 before being installed, and cached in
 
 ## Install
 
-Download or build the app, then drag it to `/Applications`. It is
-self-contained: no Python, no `uv`, no copy of this repository.
+There is no download yet, so the app has to be built. That needs a Mac with:
+
+- Xcode's command line tools (`xcode-select --install`)
+- [uv](https://docs.astral.sh/uv/), which also fetches Python 3.12
+- [Rust](https://rustup.rs), and Tauri's command line tool:
+  `cargo install tauri-cli --version "^2" --locked`
+
+Then, from a copy of this repository:
 
 ```bash
 tools/build_release.sh --install
@@ -164,16 +185,22 @@ tools/build_release.sh --install
 That freezes the sidecar with PyInstaller, builds and signs the app, and
 installs it to `~/Applications`. The freeze is the slow half and is skipped
 when nothing in `src/` has changed. The finished app is about 270 MB, most
-of which is onnxruntime and numpy inside the frozen sidecar.
+of which is onnxruntime and numpy inside the frozen sidecar. It is
+self-contained: running it needs no Python, no `uv` and no copy of this
+repository.
 
-The app is signed ad-hoc, not with a Developer ID, so macOS will warn the
-first time you open it. Right-click the app and choose Open to get past it.
+It has been built and tested only on Apple silicon. It is signed ad-hoc, not
+with a Developer ID, so a copy sent to another Mac will be blocked at first;
+System Settings → Privacy & Security has the button to open it anyway.
 
 ## Using it
 
 - **⌃⌥R** from anywhere summons the window and brings text with it: whatever
   is selected in the app you came from, or failing that the clipboard.
-- **Space** plays and pauses, **←/→** move a sentence at a time.
+- **Space** plays and pauses, **←/→** move a sentence at a time, and **Esc**
+  goes back to the start screen.
+- **⌘+**, **⌘−** and **⌘0** change the size; **⌥⌘S** shows or hides the
+  sidebar.
 - Drop a document anywhere on the window to read it.
 - Closing the window leaves Readout in the menu bar; quit from there.
 
@@ -210,6 +237,7 @@ src/readout/        the sidecar
   pdf_structured.py PDF layout to sentences, and page images
   engine.py         Kokoro / say / Edge
   models.py         Kokoro model download and verification
+  web_structured.py articles and HTML files, headings and lists kept
   sources/          PDF, EPUB, DOCX, HTML, text extraction
   capture.py        clipboard and selection
 ui/                 the frontend: index.html, styles.css, app.js;
@@ -226,7 +254,27 @@ tests/              pytest suite
 `~/.config/readout/config.json` holds the chosen engine, each engine's voice,
 and the speed. The app writes it; editing it by hand works too.
 
+These environment variables are for development:
+
+| Variable | Does |
+| --- | --- |
+| `READOUT_DATA` | moves the library |
+| `READOUT_MODELS` | says where Kokoro's model files are |
+| `READOUT_LOG_FILE` | also writes the log to a file |
+| `READOUT_DEBUG` | logs more |
+
 ## Roadmap
 
+- Search within a document
+- Time left in the chapter and the whole document
 - Word-level highlighting (Edge TTS can report it; Kokoro and `say` cannot)
 - Developer ID signing and notarization
+
+## Licence
+
+Copyright (C) 2026 jhettchen. Readout is free software under the
+[GNU Affero General Public License](LICENSE), version 3 or later: use it,
+change it and share it, and if you pass on a changed version, share its source
+under the same terms. It comes with no warranty.
+
+PyMuPDF, which reads the PDFs, is under the AGPL as well.

@@ -3,6 +3,8 @@ name = "readout"
 version = "0.2.0"
 description = "Readout — select text anywhere and have it read aloud from the macOS menu bar."
 readme = "README.md"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "beautifulsoup4>=4.15.0",
