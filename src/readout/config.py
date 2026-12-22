@@ -15,7 +15,15 @@ DEFAULT_VOICES = {
     "edge": "en-US-AriaNeural",
 }
 DEFAULT_SPEED = 1.0
-DEFAULT_HOTKEY = "<cmd>+<shift>+<space>"
+# ⌘⇧Space collides with macOS's own Siri/Spotlight bindings, and pynput is a
+# passive listener that cannot suppress a keystroke the system has claimed, so
+# the system wins and Readout never sees it. ⌃⌥R is unclaimed by default.
+DEFAULT_HOTKEY = "<ctrl>+<alt>+r"
+
+# Hotkeys that shipped as a previous default and are known to be unusable.
+# A config still holding one of these is migrated to DEFAULT_HOTKEY on load,
+# rather than leaving the user with a shortcut that silently does nothing.
+SUPERSEDED_HOTKEYS = frozenset({"<cmd>+<shift>+<space>"})
 SPEEDS = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "readout"

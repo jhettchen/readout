@@ -1,8 +1,9 @@
 """Native macOS Reader window (AppKit via PyObjC).
 
-A single page, no tabs: one text area that doubles as the input, drop target,
-and preview. A toolbar across the top holds Browse / Load URL / Engine / Voice /
-Speed; a transport bar along the bottom holds Read / Play-Pause / Stop / Skip.
+One calm reading surface: a translucent window whose middle is a rounded text
+card, a quiet row of source/voice controls above it, and a centred transport
+below. The primary button merges Read and Play/Pause, so there is exactly one
+obvious thing to press at any moment.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from AppKit import (
     NSButton,
     NSColor,
     NSFont,
+    NSImage,
     NSMenu,
     NSMenuItem,
     NSOpenPanel,
@@ -26,6 +28,7 @@ from AppKit import (
     NSTextField,
     NSTextView,
     NSView,
+    NSVisualEffectView,
     NSWindow,
 )
 from Foundation import NSMakeRect, NSObject
@@ -54,18 +57,27 @@ _STYLE_MASK = 1 | 2 | 4 | 8  # titled | closable | miniaturizable | resizable
 _NSBackingStoreBuffered = 2
 _NSDragOperationNone = 0
 _NSDragOperationCopy = 1
-_NSViewMinXMargin = 1  # flexible left margin: the view tracks the right edge
+_NSViewMinXMargin = 1  # flexible left margin: tracks the right edge
 _NSViewWidthSizable = 2
-_NSViewMinYMargin = 8  # flexible bottom margin: the view tracks the top edge
+_NSViewMaxXMargin = 4  # with MinXMargin, keeps a view centred
+_NSViewMinYMargin = 8  # flexible bottom margin: tracks the top edge
 _NSViewHeightSizable = 16
-_NSBezelBorder = 2
+_NSNoBorder = 0
 _NSRoundedBezelStyle = 1
+_NSImageOnly = 1
+_NSTextAlignmentCenter = 2
+_NSWindowTitleHidden = 1
+_NSVisualEffectMaterialWindowBackground = 12
+_NSVisualEffectBlendingModeBehindWindow = 0
+_NSVisualEffectStateActive = 1
+_NSEventModifierFlagCommand = 1 << 20
 
 # Layout metrics. Origin is bottom-left, so "top" means a large y.
-_PAD = 16  # window edge margin
-_TOOLBAR_H = 62  # label row + control row
-_TRANSPORT_H = 52
-_MIN_SIZE = (640.0, 420.0)
+_PAD = 24
+_CONTROL_ROW_H = 54  # source + voice controls, above the card
+_TRANSPORT_H = 104  # transport buttons + status line, below the card
+_MIN_SIZE = (620.0, 460.0)
+_PLACEHOLDER = "Drop a PDF, EPUB or Word file here —\nor paste text, or a URL."
 
 
 def install_main_menu() -> None:
@@ -118,19 +130,27 @@ def install_main_menu() -> None:
 
 
 class DropView(NSView):
-    """Content view that accepts dragged files."""
+    """Content view that accepts dragged files and reports hover state."""
 
     def draggingEntered_(self, sender):
         pb = sender.draggingPasteboard()
         types = pb.types() if pb else []
         if types and "NSFilenamesPboardType" in types:
+            self._set_hover(True)
             return _NSDragOperationCopy
         return _NSDragOperationNone
+
+    def draggingExited_(self, sender):
+        self._set_hover(False)
+
+    def draggingEnded_(self, sender):
+        self._set_hover(False)
 
     def prepareForDragOperation_(self, sender):
         return True
 
     def performDragOperation_(self, sender):
+        self._set_hover(False)
         pb = sender.draggingPasteboard()
         paths = pb.propertyListForType_("NSFilenamesPboardType") if pb else None
         if paths:
@@ -139,6 +159,11 @@ class DropView(NSView):
                 cb(list(paths))
                 return True
         return False
+
+    def _set_hover(self, hovering: bool) -> None:
+        cb = getattr(self, "on_hover", None)
+        if cb:
+            cb(hovering)
 
 
 class _WindowDelegate(NSObject):
@@ -162,12 +187,14 @@ class ReaderWindow:
     def _build(self) -> None:
         install_main_menu()
 
-        W, H = 900, 680
+        W, H = 760, 660
         rect = NSMakeRect(0, 0, W, H)
         self._window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             rect, _STYLE_MASK, _NSBackingStoreBuffered, False
         )
         self._window.setTitle_("Readout")
+        self._window.setTitleVisibility_(_NSWindowTitleHidden)
+        self._window.setTitlebarAppearsTransparent_(True)
         self._window.setReleasedWhenClosed_(False)
         self._window.setContentMinSize_(_MIN_SIZE)
         self._window.center()  # otherwise it opens in the screen's bottom-left
@@ -177,92 +204,116 @@ class ReaderWindow:
         content = DropView.alloc().initWithFrame_(rect)
         content.registerForDraggedTypes_(["NSFilenamesPboardType"])
         content.on_drop = self._on_drop
+        content.on_hover = self._set_hover
         self._window.setContentView_(content)
 
-        # --- Toolbar, pinned to the top edge -------------------------------
-        # Two rows: captions above, controls below.
-        caption_y = H - 24
-        control_y = H - 52
+        # Translucent backdrop, so the window reads as a native macOS surface.
+        backdrop = NSVisualEffectView.alloc().initWithFrame_(rect)
+        backdrop.setMaterial_(_NSVisualEffectMaterialWindowBackground)
+        backdrop.setBlendingMode_(_NSVisualEffectBlendingModeBehindWindow)
+        backdrop.setState_(_NSVisualEffectStateActive)
+        backdrop.setAutoresizingMask_(_NSViewWidthSizable | _NSViewHeightSizable)
+        content.addSubview_(backdrop)
+
         top = _NSViewMinYMargin
         top_right = _NSViewMinYMargin | _NSViewMinXMargin
+        centred = _NSViewMinXMargin | _NSViewMaxXMargin
 
-        self._browse_btn = self._button(
-            content, "Browse…", NSMakeRect(_PAD, control_y - 1, 104, 28), "browse:", top
+        # --- Source + voice row, pinned to the top -------------------------
+        row_y = H - _CONTROL_ROW_H + 12
+        self._browse_btn = self._text_button(
+            content, "Open\u2026", NSMakeRect(_PAD, row_y, 86, 24), "browse:", top
         )
-        self._url_btn = self._button(
-            content, "Load URL", NSMakeRect(_PAD + 112, control_y - 1, 104, 28),
-            "loadUrl:", top,
-        )
-        self._browse_btn.setToolTip_("Open a PDF, EPUB, Word, HTML, or text file")
-        self._url_btn.setToolTip_("Fetch the article text from a URL in the text area")
+        self._browse_btn.setKeyEquivalent_("o")
+        self._browse_btn.setKeyEquivalentModifierMask_(_NSEventModifierFlagCommand)
+        self._browse_btn.setToolTip_("Open a PDF, EPUB, Word, HTML or text file  (⌘O)")
 
-        # Right-aligned control group: Engine | Voice | Speed.
-        speed_w, voice_w, engine_w, gap = 84, 210, 172, 8
+        self._url_btn = self._text_button(
+            content, "Fetch URL", NSMakeRect(_PAD + 94, row_y, 92, 24), "loadUrl:", top
+        )
+        self._url_btn.setToolTip_("Fetch the article text from a URL in the card  (⌘L)")
+        self._url_btn.setKeyEquivalent_("l")
+        self._url_btn.setKeyEquivalentModifierMask_(_NSEventModifierFlagCommand)
+
+        speed_w, voice_w, engine_w, gap = 74, 186, 160, 8
         speed_x = W - _PAD - speed_w
         voice_x = speed_x - gap - voice_w
         engine_x = voice_x - gap - engine_w
-
         self._engine_popup = self._popup(
-            content, NSMakeRect(engine_x, control_y, engine_w, 26),
-            "engineChanged:", top_right,
+            content, NSMakeRect(engine_x, row_y - 2, engine_w, 26),
+            "engineChanged:", top_right, "Voice engine",
         )
         self._voice_popup = self._popup(
-            content, NSMakeRect(voice_x, control_y, voice_w, 26),
-            "voiceChanged:", top_right,
+            content, NSMakeRect(voice_x, row_y - 2, voice_w, 26),
+            "voiceChanged:", top_right, "Voice",
         )
         self._speed_popup = self._popup(
-            content, NSMakeRect(speed_x, control_y, speed_w, 26),
-            "speedChanged:", top_right,
+            content, NSMakeRect(speed_x, row_y - 2, speed_w, 26),
+            "speedChanged:", top_right, "Speed",
         )
-        for popup, caption, x, w in (
-            (self._engine_popup, "Engine", engine_x, engine_w),
-            (self._voice_popup, "Voice", voice_x, voice_w),
-            (self._speed_popup, "Speed", speed_x, speed_w),
-        ):
-            popup.setToolTip_(caption)
-            self._label(content, NSMakeRect(x + 2, caption_y, w, 14), top_right, 11.0
-                        ).setStringValue_(caption)
 
         for eid, label in ENGINE_LABELS.items():
             self._engine_label_to_id[label] = eid
         self._engine_popup.addItemsWithTitles_(list(ENGINE_LABELS.values()))
         self._speed_popup.addItemsWithTitles_([f"{s:g}x" for s in config.SPEEDS])
 
-        # --- Text area, absorbing all resize -------------------------------
-        self._scroll, self._text = self._text_area(
+        # --- Reading card, absorbing all resize ----------------------------
+        card = NSMakeRect(
+            _PAD, _TRANSPORT_H, W - 2 * _PAD, H - _CONTROL_ROW_H - _TRANSPORT_H
+        )
+        self._scroll, self._text = self._text_area(content, card)
+
+        self._placeholder = self._label(
             content,
-            NSMakeRect(
-                _PAD, _TRANSPORT_H, W - 2 * _PAD, H - _TOOLBAR_H - _TRANSPORT_H
-            ),
+            NSMakeRect(card.origin.x, card.origin.y + card.size.height / 2 - 30,
+                       card.size.width, 48),
+            _NSViewWidthSizable | _NSViewHeightSizable,
+            15.0,
+        )
+        self._placeholder.setStringValue_(_PLACEHOLDER)
+        self._placeholder.setAlignment_(_NSTextAlignmentCenter)
+
+        # --- Transport, centred along the bottom ---------------------------
+        # Symmetric trio so the primary button sits exactly on the window's
+        # centre line; Stop lives in the corner rather than skewing the group.
+        btn_y, sz = 48, 34
+        primary_w = 128
+        total = sz + gap + primary_w + gap + sz
+        x = (W - total) / 2.0
+
+        self._skipb_btn = self._symbol_button(
+            content, "backward.end.fill", NSMakeRect(x, btn_y, sz, sz),
+            "skipBack:", centred, "Skip back",
+        )
+        x += sz + gap
+        self._primary_btn = self._text_button(
+            content, "Read", NSMakeRect(x, btn_y, primary_w, sz), "primary:", centred
+        )
+        self._primary_btn.setKeyEquivalent_("r")
+        self._primary_btn.setKeyEquivalentModifierMask_(_NSEventModifierFlagCommand)
+        self._primary_btn.setToolTip_("Read the text in the card aloud  (⌘R)")
+        try:
+            self._primary_btn.setBezelColor_(NSColor.controlAccentColor())
+        except Exception:  # noqa: BLE001 - tinting is cosmetic only
+            pass
+        x += primary_w + gap
+        self._skipf_btn = self._symbol_button(
+            content, "forward.end.fill", NSMakeRect(x, btn_y, sz, sz),
+            "skipFwd:", centred, "Skip forward",
+        )
+        self._stop_btn = self._symbol_button(
+            content, "stop.fill", NSMakeRect(W - _PAD - sz, btn_y, sz, sz),
+            "stop:", _NSViewMinXMargin, "Stop",
         )
 
-        # --- Status + transport, pinned to the bottom ----------------------
         self._status = self._label(
-            content, NSMakeRect(_PAD, 18, 380, 18), _NSViewWidthSizable
+            content, NSMakeRect(_PAD, 20, W - 2 * _PAD, 18), _NSViewWidthSizable, 12.0
         )
-        self._status.setStringValue_(
-            "Drop a file, paste text, or paste a URL — then hit Read."
-        )
+        self._status.setAlignment_(_NSTextAlignmentCenter)
+        self._status.setStringValue_("Ready")
 
-        right = _NSViewMinXMargin
-        btn_y, btn_h = 11, 30
-        specs = [
-            ("\u23ee", 48, "skipBack:", "Skip back"),
-            ("\u23ed", 48, "skipFwd:", "Skip forward"),
-            ("Stop", 64, "stop:", "Stop playback"),
-            ("Play", 72, "togglePlay:", "Play or pause"),
-            ("Read", 84, "read:", "Read the text above aloud"),
-        ]
-        x = W - _PAD - sum(w for _, w, _, _ in specs) - gap * (len(specs) - 1)
-        made = []
-        for title, w, action, tip in specs:
-            b = self._button(content, title, NSMakeRect(x, btn_y, w, btn_h), action, right)
-            b.setToolTip_(tip)
-            made.append(b)
-            x += w + gap
-        self._skipb_btn, self._skipf_btn, self._stop_btn, self._play_btn, self._read_btn = made
-
-    def _button(self, container, title, frame, action, mask=0):
+    # -- widget factories ----------------------------------------------
+    def _text_button(self, container, title, frame, action, mask=0):
         b = NSButton.alloc().initWithFrame_(frame)
         b.setTitle_(title)
         b.setBezelStyle_(_NSRoundedBezelStyle)
@@ -272,11 +323,30 @@ class ReaderWindow:
         container.addSubview_(b)
         return b
 
-    def _popup(self, container, frame, action, mask=0):
+    def _symbol_button(self, container, symbol, frame, action, mask=0, tip=""):
+        """A borderless SF Symbol button — native-looking transport control."""
+        b = NSButton.alloc().initWithFrame_(frame)
+        img = NSImage.imageWithSystemSymbolName_accessibilityDescription_(symbol, tip)
+        if img is not None:
+            b.setImage_(img)
+            b.setImagePosition_(_NSImageOnly)
+            b.setBordered_(False)
+        else:  # pragma: no cover - only on an OS without SF Symbols
+            b.setTitle_(tip or symbol)
+            b.setBezelStyle_(_NSRoundedBezelStyle)
+        b.setTarget_(self)
+        b.setAction_(action)
+        b.setAutoresizingMask_(mask)
+        b.setToolTip_(tip)
+        container.addSubview_(b)
+        return b
+
+    def _popup(self, container, frame, action, mask=0, tip=""):
         p = NSPopUpButton.alloc().initWithFrame_(frame)
         p.setTarget_(self)
         p.setAction_(action)
         p.setAutoresizingMask_(mask)
+        p.setToolTip_(tip)
         container.addSubview_(p)
         return p
 
@@ -297,23 +367,29 @@ class ReaderWindow:
         scroll.setHasVerticalScroller_(True)
         scroll.setHasHorizontalScroller_(False)
         scroll.setAutohidesScrollers_(True)
-        scroll.setBorderType_(_NSBezelBorder)
+        scroll.setBorderType_(_NSNoBorder)
+        scroll.setDrawsBackground_(True)
+        scroll.setBackgroundColor_(NSColor.textBackgroundColor())
         scroll.setAutoresizingMask_(_NSViewWidthSizable | _NSViewHeightSizable)
+        scroll.setWantsLayer_(True)
+        layer = scroll.layer()
+        if layer is not None:
+            layer.setCornerRadius_(12.0)
+            layer.setMasksToBounds_(True)
 
         cw = max(frame.size.width - 16, 100)
-        tv = NSTextView.alloc().initWithFrame_(
-            NSMakeRect(0, 0, cw, frame.size.height)
-        )
+        tv = NSTextView.alloc().initWithFrame_(NSMakeRect(0, 0, cw, frame.size.height))
         tv.setMinSize_((0.0, 0.0))
         tv.setMaxSize_((1.0e7, 1.0e7))
         tv.setVerticallyResizable_(True)
         tv.setHorizontallyResizable_(False)
         tv.setAutoresizingMask_(_NSViewWidthSizable)
-        tv.setTextContainerInset_((8.0, 8.0))
+        tv.setTextContainerInset_((22.0, 20.0))
         tv.setRichText_(False)
         tv.setEditable_(True)
         tv.setSelectable_(True)
-        tv.setFont_(NSFont.systemFontOfSize_(14.0))
+        tv.setFont_(NSFont.systemFontOfSize_(15.0))
+        tv.setDrawsBackground_(False)
 
         scroll.setDocumentView_(tv)
         container.addSubview_(scroll)
@@ -330,7 +406,7 @@ class ReaderWindow:
         self._window.makeFirstResponder_(self._text)
         NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
 
-    # -- toolbar actions ----------------------------------------------
+    # -- source actions ------------------------------------------------
     def browse_(self, sender):
         panel = NSOpenPanel.openPanel()
         panel.setCanChooseFiles_(True)
@@ -343,7 +419,7 @@ class ReaderWindow:
     def loadUrl_(self, sender):
         text = self._current_text().strip()
         if not text:
-            self._set_status("Paste a URL into the text area, then Load URL.")
+            self._set_status("Paste a URL into the card, then Fetch URL.")
             return
         self._load_url(text)
 
@@ -362,16 +438,18 @@ class ReaderWindow:
         if v and v.endswith("x"):
             self.app.commands.put(("set_speed", float(v[:-1])))
 
-    # -- transport actions --------------------------------------------
-    def read_(self, sender):
+    # -- transport actions ---------------------------------------------
+    def primary_(self, sender):
+        """Read / Pause / Resume, whichever the current state calls for."""
+        state = self.app.player.state
+        if state in ("playing", "paused"):
+            self.app.commands.put(("toggle_play",))
+            return
         text = self._current_text().strip()
         if not text:
-            self._set_status("Nothing to read.")
+            self._set_status("Nothing to read yet.")
             return
         self.app.commands.put(("read_text", text))
-
-    def togglePlay_(self, sender):
-        self.app.commands.put(("toggle_play",))
 
     def stop_(self, sender):
         self.app.commands.put(("stop",))
@@ -388,8 +466,19 @@ class ReaderWindow:
             return
         self._load_file(paths[0])
 
+    def _set_hover(self, hovering: bool) -> None:
+        """Outline the card while a file is dragged over the window."""
+        layer = self._scroll.layer()
+        if layer is None:
+            return
+        if hovering:
+            layer.setBorderWidth_(2.0)
+            layer.setBorderColor_(NSColor.controlAccentColor().CGColor())
+        else:
+            layer.setBorderWidth_(0.0)
+
     def _load_file(self, path: str) -> None:
-        self._set_status(f"Loading {Path(path).name}…")
+        self._set_status(f"Loading {_display_name(path)}\u2026")
         threading.Thread(target=self._load_file_bg, args=(path,), daemon=True).start()
 
     def _load_file_bg(self, path: str) -> None:
@@ -408,7 +497,7 @@ class ReaderWindow:
             self._apply_async(lambda: self._apply_document(doc))
 
     def _load_url(self, url: str) -> None:
-        self._set_status("Loading article…")
+        self._set_status("Loading article\u2026")
         threading.Thread(target=self._load_url_bg, args=(url,), daemon=True).start()
 
     def _load_url_bg(self, url: str) -> None:
@@ -438,7 +527,7 @@ class ReaderWindow:
     def _apply_document(self, doc) -> None:
         self._text.setString_(doc.text)
         label = doc.title or doc.source
-        self._set_status(f"Loaded from {label} · {doc.word_count} words")
+        self._set_status(f"{label} \u00b7 {doc.word_count:,} words")
 
     # -- state helpers -------------------------------------------------
     def _current_text(self) -> str:
@@ -451,7 +540,7 @@ class ReaderWindow:
         self._status.setStringValue_(msg)
 
     def refresh(self) -> None:
-        """Sync popups and transport with the app's current state."""
+        """Sync popups, transport, and placeholder with the app's state."""
         app = self.app
         if app.engine_id in self._engine_label_to_id.values():
             self._engine_popup.selectItemWithTitle_(ENGINE_LABELS.get(app.engine_id, ""))
@@ -465,5 +554,12 @@ class ReaderWindow:
             self._voice_popup.selectItemWithTitle_(app.voice)
 
         self._speed_popup.selectItemWithTitle_(f"{app.speed:g}x")
+
         state = app.player.state
-        self._play_btn.setTitle_("Pause" if state == "playing" else "Play")
+        self._primary_btn.setTitle_(
+            "Pause" if state == "playing" else "Resume" if state == "paused" else "Read"
+        )
+        has_text = bool(self._current_text().strip())
+        self._placeholder.setHidden_(has_text)
+        for b in (self._stop_btn, self._skipf_btn, self._skipb_btn):
+            b.setEnabled_(state != "idle")

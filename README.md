@@ -9,7 +9,7 @@ document, or article URL and have the whole thing read to you.
 
 ## How it works
 
-- **Global hotkey** (`⌘⇧Space`) → copies your current selection, reads it, and
+- **Global hotkey** (`⌃⌥R`) → copies your current selection, reads it, and
   restores your previous clipboard. This is the "select text and hear it" flow.
 - **Read Clipboard** menu item → read whatever text you've already copied
   (use this for long pasted articles).
@@ -93,14 +93,37 @@ curl -L -o models/voices-v1.0.bin \
 > The Kokoro model files total ~337 MB and are gitignored. Put them anywhere and
 > set `READOUT_MODELS=/path/to/dir` if you don't want them in `./models`.
 
+## Install as an app (no terminal)
+
+```bash
+uv run python tools/build_app.py        # -> ~/Applications/Readout.app
+```
+
+That builds a double-clickable `Readout.app` you can launch from Finder,
+Spotlight or the Dock, and drag into **Login Items** to start at login. It is a
+launcher bundle, not a frozen app: the executable is a small script that runs
+`uv run readout` from this checkout, so the 337 MB of model files stay out of
+the bundle and the app always runs the current source. Rebuild it after moving
+the checkout. Logs go to `~/Library/Logs/Readout.log`.
+
+Launching from the bundle also fixes permission attribution: macOS grants
+Accessibility to the *launching* app, so a terminal launch grants it to
+Terminal, while the bundle is granted as **Readout** in System Settings and
+keeps that grant on its own.
+
 ## Grant Accessibility permission (required for the hotkey)
 
 The hotkey reads your selection by simulating ⌘C, which macOS blocks without
 permission:
 
 1. Open **System Settings → Privacy & Security → Accessibility**.
-2. Add your terminal app (e.g. **Terminal** or **iTerm2**) and enable it.
-3. Quit and relaunch the terminal, then run `./run.sh` again.
+2. Enable **Readout** (or, if you launched with `./run.sh`, your terminal app).
+3. Quit and relaunch Readout.
+
+> The default used to be `⌘⇧Space`, which macOS reserves for Siri/Spotlight.
+> pynput listens passively and cannot suppress a keystroke the system has
+> claimed, so that shortcut could never fire — pressing it opened Siri instead.
+> A config still holding it is migrated to `⌃⌥R` on launch.
 
 If the hotkey is flaky, you can still copy text manually and use
 **Read Clipboard** from the menu.
@@ -118,7 +141,7 @@ Settings are stored at `~/.config/readout/config.json`:
     "edge": "en-US-AriaNeural"
   },
   "speed": 1.0,
-  "hotkey": "<cmd>+<shift>+<space>"
+  "hotkey": "<ctrl>+<alt>+r"
 }
 ```
 
@@ -164,6 +187,7 @@ src/readout/
 └── sources/      # PDF / EPUB / DOCX / HTML / URL / text extraction
 
 tests/            # pytest suite covering sources/
+tools/            # icon + .app bundle builders
 ```
 
 ## Roadmap

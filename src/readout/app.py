@@ -45,6 +45,16 @@ class ReaderApp(rumps.App):
         except (TypeError, ValueError):
             self.speed = config.DEFAULT_SPEED
         self.hotkey_combo = settings.get("hotkey", config.DEFAULT_HOTKEY)
+        if self.hotkey_combo in config.SUPERSEDED_HOTKEYS:
+            # Saved from a build whose default the system itself claims; keeping
+            # it would leave the user with a hotkey that silently never fires.
+            log.warning(
+                "Hotkey %s is claimed by macOS and cannot work; switching to %s",
+                config.format_hotkey(self.hotkey_combo),
+                config.format_hotkey(config.DEFAULT_HOTKEY),
+            )
+            self.hotkey_combo = config.DEFAULT_HOTKEY
+            self._save_settings()  # persist, so the warning fires only once
 
         log.info("==============================================")
         log.info("Readout v%s", config.get_version())
