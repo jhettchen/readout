@@ -33,6 +33,7 @@ from urllib.parse import urlparse, parse_qs
 import numpy as np
 
 from . import config
+from .capture import capture_selection
 from .article import Article, from_document, from_text, from_trafilatura_xml
 from .engine import ENGINE_LABELS, ENGINE_REGISTRY, SAMPLE_RATE
 from .log import setup_logging
@@ -170,6 +171,12 @@ class Handler(BaseHTTPRequestHandler):
                                         "voices": self.server.engines.voices(eid)})
             if route.path == "/config":
                 return self._json(200, config.load_config())
+            if route.path == "/selection":
+                # Copying the frontmost app's selection needs Accessibility
+                # permission; without it this simply finds nothing, which the
+                # caller treats as "fall back to the clipboard".
+                text = capture_selection()
+                return self._json(200, {"text": text or "", "found": bool(text)})
             if route.path == "/models":
                 snap = MODEL_PROGRESS.snapshot()
                 snap["files"] = [

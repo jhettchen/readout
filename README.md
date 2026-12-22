@@ -1,202 +1,166 @@
 # Readout
 
-A Speechify-style menu-bar app for macOS. Select text anywhere, hit a global
-hotkey, and it starts reading aloud immediately — no paste/run/play-file
-workflow. Local by default, with optional cloud voices.
+A desktop app for macOS that reads things aloud: pasted text, documents, or
+a web article fetched from a URL. It highlights each sentence as it speaks
+it, and you can click any sentence to start reading from there.
 
-For longer material there's a **Reader window**: drop in a PDF, EPUB, Word
-document, or article URL and have the whole thing read to you.
+Three voices are available — a local neural voice, macOS's own, and Microsoft
+Edge's cloud voices — and the app works offline with the first two.
 
 ## How it works
 
-- **Global hotkey** (`⌃⌥R`) → copies your current selection, reads it, and
-  restores your previous clipboard. This is the "select text and hear it" flow.
-- **Read Clipboard** menu item → read whatever text you've already copied
-  (use this for long pasted articles).
-- **Paste Text…** menu item → read short text you paste/type.
-- **Open Reader…** menu item → open the Reader window for files and URLs.
-- Controls: Play/Pause, Stop, Skip Forward, Skip Back, plus **Engine**, **Voice**,
-  and **Speed** pickers.
+The interface is a [Tauri](https://tauri.app) app: a Rust shell around a
+WebView, with the reading surface written in plain HTML, CSS and JavaScript.
+There is no Node, no bundler and no frontend build step.
 
-> Skip Forward/Back move by one audio chunk, not by sentence or paragraph. How
-> far that is depends on the engine: Kokoro streams a chunk per phrase, while
-> `say` and Edge TTS are sliced into fixed ~200 ms chunks. Treat skip as a nudge
-> past a stumble rather than real navigation.
+Speech and document handling stay in Python, which runs as a *sidecar*: a
+child process the Rust shell starts, supervises and shuts down with it. The
+two talk over HTTP on a loopback port, behind a bearer token.
 
-## The Reader window
+```
+┌─ Readout.app ────────────────────────────────────┐
+│  Rust: window · tray · global hotkey ⌃⌥R         │
+│  ┌─ WebView ────────────────────────────────┐    │
+│  │  reader · player bar · highlighting      │    │
+│  │  audio playback (Web Audio)              │    │
+│  └──────────────────────────────────────────┘    │
+└───────────────┬──────────────────────────────────┘
+                │  127.0.0.1:<random port>, bearer token
+┌───────────────▼──────────────────────────────────┐
+│  Python sidecar (frozen with PyInstaller)        │
+│  sources/ · engine.py · sentences.py · models.py │
+└──────────────────────────────────────────────────┘
+```
 
-**Open Reader…** opens a single-page window that is input, drop target, and
-preview all at once. A toolbar across the top holds Browse / Load URL / Engine /
-Voice / Speed; a transport bar along the bottom holds Read / Play-Pause / Stop /
-Skip.
+The port and token are passed to the Rust side as a single JSON line on the
+sidecar's stdout. They are never written to disk or put on a command line,
+where other processes on the machine could read them. The WebView reaches
+the sidecar through Tauri's HTTP plugin, scoped to `127.0.0.1` — page code
+cannot reach anything else, so a document cannot leave the machine.
 
-Three ways to get text in:
+The sidecar also exits on its own if the app dies without cleaning up: it
+holds a stdin pipe the parent never writes to, and reads EOF when the parent
+goes away.
 
-- **Drag and drop** a file onto the window.
-- **Browse…** to pick a file.
-- Paste a URL into the text area and hit **Load URL** to pull the article text.
+## Sentence-by-sentence synthesis
 
-Whatever loads lands in the text area as editable plain text — trim the
-front matter or footnotes before hitting **Read**. The status line reports the
-source and word count.
+Audio is rendered one sentence at a time rather than one document at a time.
+That single decision is what makes most of the interface work:
 
-### Supported formats
+- **The highlight is exact on every engine.** Kokoro and `say` report no
+  timing data at all, so a whole-document render would leave the UI guessing
+  where the voice had reached. Here the sentence being played *is* the
+  sentence highlighted.
+- **Skip moves by sentence**, not by a fixed slice of audio.
+- **Click any sentence to read from there.**
+- Sentences are rendered a few ahead, so playback stays gapless.
 
-| Format | Extensions | Extracted with | Notes |
-| --- | --- | --- | --- |
-| PDF | `.pdf` | PyMuPDF | Text-layer only; a scanned PDF with no selectable text is reported as such rather than read as silence |
-| EPUB | `.epub` | ebooklib + BeautifulSoup | Chapters are read in spine order |
-| Word | `.docx` | python-docx | Includes table cell contents |
-| HTML | `.html`, `.htm` | trafilatura | Article text only; boilerplate stripped |
-| Web page | *(URL)* | trafilatura | Fetches, then strips nav/comments |
-| Plain text | `.txt`, `.md`, `.rst`, and anything else | built-in | UTF-8/UTF-16 detected, falls back to latin-1 |
+Splitting is rule-based rather than a language model, because the sidecar is
+frozen and every dependency is weight. It handles titles against
+sentence-ending abbreviations (`Mr. Jones` does not split; `3 p.m. They left`
+does), initials, dotted acronyms, decimals, ellipses, and dialogue — a
+boundary requires what follows to look like a sentence start, which is what
+keeps `"Is that so?" she asked.` together.
 
-Password-protected PDFs and pages with no readable article text surface a plain
-error in the status line.
+## Supported formats
+
+| Source | Handled by |
+| --- | --- |
+| Pasted or typed text | — |
+| `.txt`, `.md` | built-in, with BOM/encoding detection |
+| `.pdf` | PyMuPDF |
+| `.epub` | ebooklib + BeautifulSoup |
+| `.docx` | python-docx |
+| `.html`, URLs | trafilatura |
+
+Fetched articles keep their headings, quotes and lists: trafilatura's XML
+output is parsed into a small fixed set of block kinds, so no third-party
+HTML ever reaches the WebView. Reference markers like `[1]` and
+`[citation needed]` are stripped, since a reader's eye skips them but a voice
+would read them out.
 
 ## Engines
 
-The app has a swappable **Engine** menu so you can pick the voice that fits the
-text:
+| Engine | Where it runs | Notes |
+| --- | --- | --- |
+| **Kokoro** | locally | Neural, offline. Needs a 337 MB model, downloaded on first use. |
+| **macOS `say`** | locally | Always available, no download, no network. |
+| **Edge TTS** | Microsoft's servers | 16 curated English voices. Sends the text being read. |
 
-| Engine | Type | Best for | Notes |
-| --- | --- | --- | --- |
-| **Kokoro (local)** | local, ONNX | privacy + instant streaming | near real-time on Apple Silicon, 54 voices |
-| **macOS say (local)** | local, built-in | better pronunciation of proper nouns | free, no network, ~44 English voices |
-| **Edge TTS (cloud)** | cloud, Azure neural | best naturalness & pronunciation | needs internet, 16 curated English voices |
+Each engine remembers its own voice. Kokoro's model files are verified
+against a pinned SHA-256 before being installed, and cached in
+`~/Library/Application Support/Readout/models`.
 
-> **Why switch engines?** Kokoro's phonemizer (espeak-ng) mispronounces some
-> proper nouns (e.g. "Hegel" → "Hedge-el"). The macOS `say` voices and Edge TTS
-> use much larger pronunciation lexicons, so they handle names like *Hegel*,
-> *Kantian*, and *Brandom* correctly.
+## Install
 
-Each engine remembers its own last-used voice.
-
-## Setup
+Download or build the app, then drag it to `/Applications`. It is
+self-contained: no Python, no `uv`, no copy of this repository.
 
 ```bash
-# 1. One-time: install uv (isolated Python 3.12)
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# 2. Download the Kokoro model files into models/ (only needed for the
-#    "Kokoro (local)" engine; the say/edge engines need no model files)
-mkdir -p models
-curl -L -o models/kokoro-v1.0.onnx \
-  https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.onnx
-curl -L -o models/voices-v1.0.bin \
-  https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin
-
-# 3. Run it
-./run.sh
+tools/build_release.sh --install
 ```
 
-> The Kokoro model files total ~337 MB and are gitignored. Put them anywhere and
-> set `READOUT_MODELS=/path/to/dir` if you don't want them in `./models`.
+That freezes the sidecar with PyInstaller, builds and signs the app, and
+installs it to `~/Applications`. The freeze is the slow half and is skipped
+when nothing in `src/` has changed. The finished app is about 270 MB, most
+of which is onnxruntime and numpy inside the frozen sidecar.
 
-## Install as an app (no terminal)
+The app is signed ad-hoc, not with a Developer ID, so macOS will warn the
+first time you open it. Right-click the app and choose Open to get past it.
+
+## Using it
+
+- **⌃⌥R** from anywhere summons the window and brings text with it: whatever
+  is selected in the app you came from, or failing that the clipboard.
+- **Space** plays and pauses, **←/→** move a sentence at a time.
+- Drop a document anywhere on the window to read it.
+- Closing the window leaves Readout in the menu bar; quit from there.
+
+The hotkey is bound through Carbon, which needs no Accessibility permission.
+Capturing the *selection* does need it — without the grant, ⌃⌥R quietly falls
+back to the clipboard. macOS claims ⌘⇧Space for itself, which is why the
+hotkey is ⌃⌥R.
+
+## Development
 
 ```bash
-uv run python tools/build_app.py        # -> ~/Applications/Readout.app
+uv sync                      # Python side
+cd src-tauri && cargo tauri dev   # run against `uv run readout-sidecar`
 ```
 
-That builds a double-clickable `Readout.app` you can launch from Finder,
-Spotlight or the Dock, and drag into **Login Items** to start at login. It is a
-launcher bundle, not a frozen app: the executable is a small script that runs
-`uv run readout` from this checkout, so the 337 MB of model files stay out of
-the bundle and the app always runs the current source. Rebuild it after moving
-the checkout. Logs go to `~/Library/Logs/Readout.log`.
-
-Launching from the bundle also fixes permission attribution: macOS grants
-Accessibility to the *launching* app, so a terminal launch grants it to
-Terminal, while the bundle is granted as **Readout** in System Settings and
-keeps that grant on its own.
-
-## Grant Accessibility permission (required for the hotkey)
-
-The hotkey reads your selection by simulating ⌘C, which macOS blocks without
-permission:
-
-1. Open **System Settings → Privacy & Security → Accessibility**.
-2. Enable **Readout** (or, if you launched with `./run.sh`, your terminal app).
-3. Quit and relaunch Readout.
-
-> The default used to be `⌘⇧Space`, which macOS reserves for Siri/Spotlight.
-> pynput listens passively and cannot suppress a keystroke the system has
-> claimed, so that shortcut could never fire — pressing it opened Siri instead.
-> A config still holding it is migrated to `⌃⌥R` on launch.
-
-If the hotkey is flaky, you can still copy text manually and use
-**Read Clipboard** from the menu.
-
-## Configuration
-
-Settings are stored at `~/.config/readout/config.json`:
-
-```json
-{
-  "engine": "kokoro",
-  "voices": {
-    "kokoro": "af_heart",
-    "say": "Samantha",
-    "edge": "en-US-AriaNeural"
-  },
-  "speed": 1.0,
-  "hotkey": "<ctrl>+<alt>+r"
-}
-```
-
-- `engine` — `"kokoro"`, `"say"`, or `"edge"`.
-- `voices` — per-engine default voice (set automatically when you change the
-  Voice menu, so you usually don't edit this by hand).
-- `speed` — playback multiplier.
-- `hotkey` — pynput format, e.g. `<ctrl>+<alt>+<space>`.
-
-## Logging
-
-The app logs to stderr. For more detail:
+In development the Rust shell falls back to running the sidecar through
+`uv` from this checkout, so there is no need to freeze it on every change.
+A bundled sidecar always wins when one is present.
 
 ```bash
-READOUT_DEBUG=1 ./run.sh              # verbose debug logging
-READOUT_LOG_FILE=~/kr.log ./run.sh    # also write to a file
+uv run pytest                # 151 tests
+uv run readout-sidecar       # run the backend alone; prints port and token
 ```
-
-## Tests
-
-The document extractors are covered by a pytest suite that builds real PDF,
-DOCX, and EPUB fixtures on the fly and never touches the network:
-
-```bash
-uv run pytest
-```
-
-The audio and UI layers (engines, player, menu bar, AppKit window) are not
-covered — they need a sound device and a window server.
 
 ## Layout
 
 ```
-src/readout/
-├── app.py        # menu-bar app; marshals all work onto the main thread
-├── engine.py     # Engine interface + Kokoro / say / Edge TTS backends
-├── window.py     # native AppKit Reader window
-├── player.py     # streaming PortAudio playback, play/pause/skip
-├── capture.py    # clipboard round-trip for "read my selection"
-├── hotkey.py     # global hotkey + Accessibility trust check
-├── config.py     # paths, defaults, settings persistence
-├── log.py        # logging setup
-└── sources/      # PDF / EPUB / DOCX / HTML / URL / text extraction
-
-tests/            # pytest suite covering sources/
-tools/            # icon + .app bundle builders
+src/readout/        the sidecar
+  sidecar.py        HTTP API
+  sentences.py      sentence splitting
+  article.py        the structured document the frontend renders
+  engine.py         Kokoro / say / Edge
+  models.py         Kokoro model download and verification
+  sources/          PDF, EPUB, DOCX, HTML, text extraction
+  capture.py        clipboard and selection
+ui/                 the frontend: index.html, styles.css, app.js
+src-tauri/          the Rust shell
+tools/              icon generation, release build
+tests/              pytest suite
 ```
+
+## Configuration
+
+`~/.config/readout/config.json` holds the chosen engine, each engine's voice,
+and the speed. The app writes it; editing it by hand works too.
 
 ## Roadmap
 
-- [x] Menu-bar app + global hotkey, local-only Kokoro
-- [x] Streaming playback, play/pause/skip, voice + speed picker
-- [x] Swappable engines: Kokoro (local), macOS `say` (local), Edge TTS (cloud)
-- [x] Reader window: drop a PDF/EPUB/DOCX or load a URL → read it aloud
-- [ ] True audiobook mode: remember position, resume, chapter navigation
-- [ ] Sentence/paragraph-level skip instead of fixed audio chunks
-- [ ] OCR fallback for scanned PDFs
-- [ ] Browser extension
+- Word-level highlighting (Edge TTS can report it; Kokoro and `say` cannot)
+- Reading position remembered per document
+- Developer ID signing and notarization

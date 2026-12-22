@@ -696,10 +696,19 @@ function initEvents() {
   el.voice.addEventListener("change", () => { saveSettings(); invalidateAudio(); });
   el.speed.addEventListener("change", () => { saveSettings(); invalidateAudio(); });
 
-  // The global hotkey summons the window; read whatever is on the clipboard,
-  // which is what it was always for.
+  // The global hotkey summons the window and brings text with it: whatever
+  // is selected in the app you came from, or failing that the clipboard.
   T.event.listen("readout://hotkey", async () => {
-    if (!article) { showStart(); await readClipboard(); }
+    showStart();
+    try {
+      const sel = await api("/selection");
+      if (sel.found) {
+        el.paste.value = sel.text;
+        syncInputs();
+        return loadText();
+      }
+    } catch { /* fall through to the clipboard */ }
+    await readClipboard();
   });
 }
 

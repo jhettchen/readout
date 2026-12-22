@@ -237,3 +237,19 @@ class TestModels:
             assert body["started"] is False
         finally:
             sidecar.MODEL_PROGRESS.set(state="idle")
+
+
+class TestSelection:
+    def test_reports_a_captured_selection(self, server, monkeypatch):
+        from readout import sidecar
+        monkeypatch.setattr(sidecar, "capture_selection", lambda: "selected words")
+        _, body = call(server, "/selection")
+        assert body == {"text": "selected words", "found": True}
+
+    def test_nothing_selected_is_not_an_error(self, server, monkeypatch):
+        """Without Accessibility permission this finds nothing; the caller
+        falls back to the clipboard rather than seeing a failure."""
+        from readout import sidecar
+        monkeypatch.setattr(sidecar, "capture_selection", lambda: None)
+        _, body = call(server, "/selection")
+        assert body["found"] is False and body["text"] == ""
