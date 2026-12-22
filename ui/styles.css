@@ -46,8 +46,9 @@
   --read-size: calc(20px * var(--t));
   --measure: 34rem;
   --bar-h: 64px;
-  /* Windows and fields are square; push buttons are the rounded rect that
-     Bill Atkinson put into QuickDraw. */
+  /* As on the 1984 Mac: push buttons are the rounded rect that Bill Atkinson
+     put into QuickDraw, and everything else is square -- windows, fields,
+     menus, tabs and tool buttons. */
   --radius: 0;
   --radius-box: 0;
   --radius-btn: 9px;
@@ -287,8 +288,10 @@ button.primary {
 button.primary:hover:not(:disabled) { background: var(--hover-fill); }
 
 /* Icon buttons carry no frame: a bordered box around every glyph would turn
-   the player bar into a grid of boxes. */
+   the player bar into a grid of boxes. When one does show, it is square, like
+   the tools in MacPaint's palette. */
 button.icon {
+  border-radius: var(--radius);
   width: 28px;
   height: 28px;
   padding: 0;
@@ -584,7 +587,7 @@ body { --side: 0px; }
   width: 20px;
   height: 20px;
   padding: 0 0 1px;
-  border-radius: 50%;
+  border-radius: var(--radius);
   font-size: 14px;
   line-height: 1;
   opacity: 0;
@@ -878,7 +881,7 @@ input#url::placeholder { color: var(--text-muted); }
   display: inline-flex;
   justify-self: start;
   border: 1px solid var(--border);
-  border-radius: var(--radius-btn);
+  border-radius: var(--radius);
   overflow: hidden;
 }
 .segmented button { padding: 3px 12px; border: 0; border-radius: 0; }
@@ -1038,16 +1041,24 @@ button#play svg { width: 14px; height: 14px; }
 
 .selects { display: flex; align-items: center; gap: 8px; }
 
-/* The pop-up menu, down to the hard 1px shadow it cast to the lower right. */
+/* The pop-up menu, down to the hard 1px shadow it cast to the lower right and
+   its solid triangle. Left to itself, macOS draws its own rounded one. */
 select {
+  appearance: none;
+  -webkit-appearance: none;
   font-family: var(--ui-font);
   font-size: 11px;
   color: var(--text);
-  background: var(--bg);
+  background:
+    linear-gradient(to bottom right, var(--text) 50%, transparent 50%)
+      right 6px center / 4px 5px no-repeat,
+    linear-gradient(to bottom left, var(--text) 50%, transparent 50%)
+      right 10px center / 4px 5px no-repeat,
+    var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: 1px 1px 0 var(--text);
-  padding: 3px 5px;
+  padding: 3px 20px 3px 6px;
   cursor: default;
   max-width: 150px;
 }
