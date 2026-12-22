@@ -1,58 +1,68 @@
-/* Readout — reading surface and player chrome.
+/* Readout -- reading surface and player chrome.
  *
- * Two ideas drive the layout. Reading type is serif at a generous size and
- * measure, because that is what long-form reading wants; chrome is system
- * sans, so controls never compete with prose. And the colours are defined
- * once as custom properties, then overridden wholesale for dark — the old
- * AppKit window shipped unreadable text twice because colours were set
- * piecemeal at a dozen call sites.
+ * The split that drives everything: prose is warm and literary, the
+ * machinery around it looks like machinery. Reading type is serif at a
+ * generous size and measure; every label, control and readout is
+ * monospace, because a counter, a voice name and a speed multiplier are
+ * instrument readings, not prose. That is where the vintage-terminal feel
+ * comes from -- not from setting the article in Courier, which would make
+ * the one thing you came to read the hardest thing to read.
+ *
+ * Structure is drawn, not implied: 1px rules instead of soft shadows,
+ * near-square corners instead of pills, flat surfaces instead of blur.
+ * Colours are defined once here and overridden wholesale for dark -- the
+ * old AppKit window shipped unreadable text twice because colours were
+ * set piecemeal at a dozen call sites.
  */
 
 :root {
-  --bg: #faf9f7;
-  --surface: #ffffff;
-  --surface-2: #f2f0ec;
-  --text: #1b1a18;
-  --text-muted: #6d6a64;
-  --border: #e4e1db;
-  --accent: #5b4fd4;
-  --accent-soft: #ece9fb;
-  --accent-text: #ffffff;
-  --highlight: #fdf0c8;
-  --highlight-edge: #f2d98a;
-  /* The transport is ink, not colour. Accent stays for state -- progress,
-     quote rules, focus -- so the button does not compete with the prose it
-     sits beneath. A saturated fill here reads as a floating action button. */
-  --play-bg: #2a2723;
-  --play-fg: #faf9f7;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.06);
-  --shadow-bar: 0 -1px 0 var(--border), 0 -8px 32px rgb(0 0 0 / 0.05);
+  /* Paper, not white: a warm stock with amber on it. */
+  --bg: #f4f2ec;
+  --surface: #fbfaf6;
+  --surface-2: #eae7df;
+  --text: #1a1915;
+  --text-muted: #6b675d;
+  --border: #d5d0c3;
+  --accent: #8a5a2b;
+  --accent-soft: #f0e6d5;
+  --accent-text: #fbfaf6;
+  --highlight: #f6e4b8;
+  --highlight-edge: #e0c88c;
+  /* The transport is ink -- the colour of text, inverting with the theme --
+     so colour stays reserved for state: progress, rules, the read sentence. */
+  --play-bg: #1a1915;
+  --play-fg: #f4f2ec;
+  /* Brutalism draws its structure. No shadows anywhere; rules do the work. */
+  --shadow: none;
+  --shadow-bar: none;
 
   --read-font: ui-serif, "New York", Iowan Old Style, Georgia, serif;
-  --ui-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --ui-font: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "DejaVu Sans Mono", monospace;
   --read-size: 20px;
   --measure: 34rem;
-  --bar-h: 76px;
-  --radius: 12px;
+  --bar-h: 64px;
+  /* Not square -- square is harsh at this scale -- but nowhere near a pill. */
+  --radius: 2px;
+  --radius-box: 3px;
 }
 
 :root[data-theme="dark"] {
-  --bg: #141318;
-  --surface: #1c1b21;
-  --surface-2: #26242c;
-  --text: #e9e7e3;
-  --text-muted: #9b968e;
-  --border: #302e37;
-  --accent: #8b7eea;
-  --accent-soft: #272342;
-  --accent-text: #15141a;
-  --highlight: #3c3520;
-  --highlight-edge: #5c5130;
-  /* Inverted in dark: ink means "the colour of text", which flips with it. */
-  --play-bg: #e9e7e3;
-  --play-fg: #141318;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.35);
-  --shadow-bar: 0 -1px 0 var(--border), 0 -8px 32px rgb(0 0 0 / 0.3);
+  /* Phosphor on a dead screen: near-black with a faint green cast. */
+  --bg: #0e0f0d;
+  --surface: #161814;
+  --surface-2: #1f221d;
+  --text: #d9d7cb;
+  --text-muted: #8a8a7c;
+  --border: #2d312b;
+  --accent: #c8954a;
+  --accent-soft: #241d12;
+  --accent-text: #0e0f0d;
+  --highlight: #3a3118;
+  --highlight-edge: #5c4c22;
+  --play-bg: #d9d7cb;
+  --play-fg: #0e0f0d;
+  --shadow: none;
+  --shadow-bar: none;
 }
 
 * { box-sizing: border-box; }
@@ -83,16 +93,14 @@ body {
 #titlebar {
   position: fixed;
   inset: 0 0 auto 0;
-  height: 44px;
+  height: 40px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
   padding: 0 12px 0 92px;
   z-index: 40;
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  background: var(--bg);
 }
 
 #titlebar .spacer { flex: 1; }
@@ -109,12 +117,15 @@ body {
 
 /* ---- buttons ---------------------------------------------------------- */
 button {
-  font-family: inherit;
-  font-size: 13px;
+  font-family: var(--ui-font);
+  font-size: 11px;
+  line-height: 1.2;
+  text-transform: uppercase;
+  letter-spacing: .08em;
   color: var(--text);
   background: transparent;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius);
   padding: 6px 10px;
   cursor: default;
   display: inline-flex;
@@ -124,6 +135,11 @@ button {
   transition: background .12s ease, opacity .12s ease, transform .08s ease;
 }
 
+button:not(.icon):not(.primary) {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  padding: 5px 12px;
+}
 button:hover:not(:disabled) { background: var(--surface-2); }
 button:active:not(:disabled) { transform: scale(.97); }
 button:disabled { opacity: .38; }
@@ -131,28 +147,28 @@ button:disabled { opacity: .38; }
 button.primary {
   background: var(--accent);
   color: var(--accent-text);
-  font-weight: 590;
-  padding: 9px 18px;
+  font-weight: 500;
+  padding: 6px 14px;
 }
 button.primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, black);
+  background: color-mix(in srgb, var(--accent) 90%, black);
 }
 
 button.icon {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   color: var(--text-muted);
 }
 button.icon:hover:not(:disabled) { color: var(--text); }
-button.icon svg { width: 17px; height: 17px; }
+button.icon svg { width: 16px; height: 16px; }
 
 /* ---- layout ----------------------------------------------------------- */
 #scroll {
   position: absolute;
   inset: 0;
   overflow-y: auto;
-  padding-top: 44px;
+  padding-top: 40px;
   scroll-behavior: smooth;
 }
 
@@ -166,7 +182,7 @@ button.icon svg { width: 17px; height: 17px; }
 
 /* ---- start screen ----------------------------------------------------- */
 #start {
-  min-height: calc(100vh - 44px);
+  min-height: calc(100vh - 40px);
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -176,10 +192,11 @@ button.icon svg { width: 17px; height: 17px; }
 
 #start h1 {
   font-family: var(--ui-font);
-  font-size: 27px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  margin: 0 0 2px;
+  font-size: 19px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: .14em;
+  margin: 0 0 6px;
 }
 
 #start .sub {
@@ -191,7 +208,7 @@ button.icon svg { width: 17px; height: 17px; }
 .field {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-box);
   box-shadow: var(--shadow);
   overflow: hidden;
   transition: border-color .15s ease;
@@ -226,6 +243,15 @@ textarea#paste::placeholder { color: var(--text-muted); }
 }
 .field-foot .spacer { flex: 1; }
 .field-foot .hint { font-size: 12px; color: var(--text-muted); }
+/* Monospace sets wider than the sans this was sized against, so the file
+   hint wrapped mid-phrase. It is a label, not prose: keep it on one line. */
+.url-row .hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .url-row {
   display: flex;
@@ -285,7 +311,6 @@ input#url::placeholder { color: var(--text-muted); }
 
 #article h1, #article h2, #article h3 {
   font-family: var(--ui-font);
-  letter-spacing: -0.02em;
   line-height: 1.22;
   margin: 1.5em 0 .5em;
 }
@@ -322,7 +347,7 @@ input#url::placeholder { color: var(--text-muted); }
 /* Sentence spans: the unit the player highlights. Padded and rounded so the
    active one reads as a marked phrase rather than a block of fill. */
 .s {
-  border-radius: 4px;
+  border-radius: 2px;
   padding: 1px 0;
   transition: background-color .18s ease;
   cursor: pointer;
@@ -346,8 +371,6 @@ input#url::placeholder { color: var(--text-muted); }
   gap: 14px;
   padding: 0 18px;
   background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
   box-shadow: var(--shadow-bar);
   z-index: 30;
 }
@@ -369,9 +392,9 @@ input#url::placeholder { color: var(--text-muted); }
 .transport { display: flex; align-items: center; gap: 4px; }
 
 button#play {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius);
   background: var(--play-bg);
   color: var(--play-fg);
   padding: 0;
@@ -379,7 +402,7 @@ button#play {
 button#play:hover:not(:disabled) {
   background: color-mix(in srgb, var(--play-bg) 86%, var(--bg));
 }
-button#play svg { width: 19px; height: 19px; }
+button#play svg { width: 15px; height: 15px; }
 
 .now {
   flex: 1;
@@ -395,12 +418,12 @@ button#play svg { width: 19px; height: 19px; }
 
 select {
   font-family: var(--ui-font);
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text);
-  background: var(--surface-2);
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 6px 8px;
+  border-radius: var(--radius);
+  padding: 4px 6px;
   cursor: default;
   max-width: 150px;
 }
@@ -416,7 +439,7 @@ select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   color: var(--bg);
   font-size: 13px;
   padding: 9px 16px;
-  border-radius: 999px;
+  border-radius: var(--radius);
   box-shadow: var(--shadow);
   opacity: 0;
   pointer-events: none;
@@ -435,19 +458,31 @@ select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   display: none;
   place-items: center;
   background: color-mix(in srgb, var(--bg) 82%, transparent);
-  backdrop-filter: blur(6px);
   z-index: 60;
 }
 #drop.visible { display: grid; }
 #drop .box {
   border: 2px dashed var(--accent);
-  border-radius: 18px;
+  border-radius: var(--radius-box);
   padding: 36px 54px;
   font-size: 15px;
   font-weight: 590;
   color: var(--accent);
   background: var(--accent-soft);
 }
+
+/* A labelled control, because an icon alone cannot say where it goes. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px 0 6px;
+  color: var(--text-muted);
+  flex: none;
+}
+.chip svg { width: 13px; height: 13px; }
+.chip:hover:not(:disabled) { color: var(--text); }
 
 /* ---- spinner ---------------------------------------------------------- */
 .spinner {
@@ -472,8 +507,6 @@ select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   display: none;
   place-items: center;
   background: color-mix(in srgb, var(--bg) 70%, transparent);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   z-index: 70;
 }
 #models.visible { display: grid; }
@@ -482,14 +515,13 @@ select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   width: min(420px, calc(100vw - 56px));
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius-box);
   box-shadow: var(--shadow);
   padding: 24px;
 }
 #models h2 {
   font-size: 17px;
   font-weight: 650;
-  letter-spacing: -0.01em;
   margin: 0 0 8px;
 }
 #models p {
@@ -502,7 +534,7 @@ select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 #models .bar {
   height: 6px;
-  border-radius: 3px;
+  border-radius: 2px;
   background: var(--surface-2);
   overflow: hidden;
   display: none;

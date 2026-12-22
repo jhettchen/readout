@@ -274,7 +274,12 @@ async function readClipboard() {
 
 const PLAY_ICON = "M7 4l13 8-13 8z";
 const PAUSE_ICON = "M6 4h4v16H6zM14 4h4v16h-4z";
-const PREFETCH = 3; // sentences rendered ahead, so playback stays gapless
+const PREFETCH = 3;
+
+/* Sentence counters are zero-padded to the width of the total, so the
+   readout keeps its width as the index climbs instead of nudging the
+   controls beside it. */
+const pad = (n) => String(n).padStart(3, "0"); // sentences rendered ahead, so playback stays gapless
 
 let audio = null;
 const player = {
@@ -449,7 +454,7 @@ function highlight(index) {
 function updateNow() {
   if (!article) return;
   el.now.textContent =
-    `Sentence ${player.index + 1} of ${article.sentence_count}`;
+    `${pad(player.index + 1)} / ${pad(article.sentence_count)}`;
 }
 
 /* ---- progress --------------------------------------------------------- */
@@ -676,6 +681,8 @@ function initEvents() {
     if (e.code === "Space") { e.preventDefault(); toggle(); }
     else if (e.code === "ArrowRight") seek(player.index + 1);
     else if (e.code === "ArrowLeft") seek(player.index - 1);
+    // Escape leaves the document, matching the control's own label.
+    else if (e.code === "Escape") showStart();
   });
 
   el.engine.addEventListener("change", async () => {

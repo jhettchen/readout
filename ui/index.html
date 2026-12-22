@@ -10,14 +10,17 @@
   <!-- The window is frameless; this strip clears the traffic lights and
        gives the top edge a drag handle. -->
   <div id="titlebar" data-tauri-drag-region>
+    <!-- Back belongs on the left, before the title: a plus on the right read
+         as "add something", which is the opposite of what it does. -->
+    <button class="chip" id="btn-new" title="Back to the start screen (Esc)" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M15 5l-7 7 7 7" />
+      </svg>
+      New
+    </button>
     <span id="doc-title" data-tauri-drag-region></span>
     <span class="spacer" data-tauri-drag-region></span>
-    <button class="icon" id="btn-new" title="New document" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-           stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 5v14M5 12h14" />
-      </svg>
-    </button>
     <button class="icon" id="btn-theme" title="Light or dark">
       <svg id="icon-theme" viewBox="0 0 24 24" fill="none" stroke="currentColor"
            stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -65,7 +68,7 @@
       <div class="field">
         <div class="url-row">
           <span class="hint" style="flex:1">
-            Drop a PDF, EPUB, DOCX, HTML or text file anywhere
+            Drop a PDF, EPUB, DOCX or text file
           </span>
           <button id="btn-open">Choose a file…</button>
         </div>

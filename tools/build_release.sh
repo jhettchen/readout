@@ -46,8 +46,15 @@ codesign --verify --deep --strict "$APP"
 echo "==> Built $(du -sh "$APP" | cut -f1) at $APP"
 
 if [[ "${1:-}" == "--install" ]]; then
+  # Quit is asynchronous. Replacing the bundle under a live process leaves
+  # it running against a half-swapped app, which shows an empty window.
   osascript -e 'quit app "Readout"' 2>/dev/null || true
-  sleep 2
+  for _ in $(seq 1 20); do
+    pgrep -f "Applications/Readout.app/Contents/MacOS" >/dev/null || break
+    sleep 0.5
+  done
+  pkill -f "Applications/Readout.app/Contents/MacOS" 2>/dev/null || true
+  sleep 1
   rm -rf ~/Applications/Readout.app
   cp -R "$APP" ~/Applications/
   /System/Library/Frameworks/CoreServices.framework/Frameworks/\
