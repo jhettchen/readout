@@ -9,15 +9,23 @@ import pymupdf
 from . import NoTextError, SourceError
 
 
-def extract_pdf(path: Path) -> str:
+def open_pdf(path: Path) -> pymupdf.Document:
+    """Open a PDF, turning every way that can fail into a SourceError."""
+    if not path.exists():
+        raise SourceError(f"File not found: {path}")
     try:
         doc = pymupdf.open(str(path))
     except Exception as e:  # noqa: BLE001 - surface a clean message to the UI
         raise SourceError(f"Could not open PDF: {e}") from e
+    if doc.needs_pass:
+        doc.close()
+        raise SourceError("This PDF is password-protected.")
+    return doc
 
+
+def extract_pdf(path: Path) -> str:
+    doc = open_pdf(path)
     try:
-        if doc.needs_pass:
-            raise SourceError("This PDF is password-protected.")
         parts = [page.get_text("text") for page in doc]
     finally:
         doc.close()

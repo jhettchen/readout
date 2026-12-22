@@ -79,6 +79,23 @@ HTML ever reaches the WebView. Reference markers like `[1]` and
 `[citation needed]` are stripped, since a reader's eye skips them but a voice
 would read them out.
 
+### PDFs
+
+A PDF opens as its own pages, with the sentence being read marked on the page.
+**Page / Text** in the bar at the top switches to the text alone.
+
+- Click any sentence to read from there.
+- Type a page number to jump to it; **⌘+**, **⌘−** and **⌘0** zoom, as does a
+  pinch.
+- Running headers, footers and page numbers stay on the page but are not read.
+- Scroll away while it reads and the page stays where you put it; "Back to
+  sentence" returns.
+
+A PDF stores words at positions, not paragraphs, so sentences are rebuilt from
+the layout. Ordinary prose in one or more columns works well. Tables, equations
+and code are read in whatever order they were drawn. Scanned PDFs have no text
+to read and are refused.
+
 ## Engines
 
 | Engine | Where it runs | Notes |
@@ -133,7 +150,7 @@ In development the Rust shell falls back to running the sidecar through
 A bundled sidecar always wins when one is present.
 
 ```bash
-uv run pytest                # 151 tests
+uv run pytest                # 177 tests
 uv run readout-sidecar       # run the backend alone; prints port and token
 ```
 
@@ -144,11 +161,13 @@ src/readout/        the sidecar
   sidecar.py        HTTP API
   sentences.py      sentence splitting
   article.py        the structured document the frontend renders
+  pdf_structured.py PDF layout to sentences, and page images
   engine.py         Kokoro / say / Edge
   models.py         Kokoro model download and verification
   sources/          PDF, EPUB, DOCX, HTML, text extraction
   capture.py        clipboard and selection
-ui/                 the frontend: index.html, styles.css, app.js
+ui/                 the frontend: index.html, styles.css, app.js;
+                    pages.js is the PDF page view
 src-tauri/          the Rust shell
 tools/              icon generation, release build
 tests/              pytest suite

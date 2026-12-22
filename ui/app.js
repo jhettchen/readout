@@ -10,6 +10,8 @@
  * carrying its index, which is the handle the highlight will use.
  */
 
+import { PageView } from "./pages.js";
+
 const T = window.__TAURI__;
 const { invoke } = T.core;
 const http = T.http;
@@ -37,10 +39,15 @@ const el = {
   voice: $("voice"),
   speed: $("speed"),
   now: $("now"),
+  pagebar: $("pagebar"),
+  pageNumber: $("page-number"),
+  follow: $("follow"),
 };
 
 /** Current document, as the sidecar structured it. */
 let article = null;
+/** Its sentences in reading order; spans[i].index === i. */
+let spans = [];
 let sidecar = null;
 let settings = { engine: "kokoro", voices: {}, speed: 1.0 };
 
@@ -152,6 +159,8 @@ function renderBlock(block) {
     ? `h${Math.min(Math.max(block.level || 2, 1), 3)}`
     : TAG[block.kind] || "p";
   const node = document.createElement(tag);
+  const at = block.spans[0]?.rects[0];
+  if (at) node.dataset.page = at[0];
 
   let cursor = 0;
   for (const span of block.spans) {
@@ -173,13 +182,16 @@ function renderBlock(block) {
 
 function render(doc) {
   article = doc;
+  spans = doc.blocks.flatMap((b) => b.spans);
   el.article.replaceChildren();
 
   const head = document.createElement("div");
   head.className = "doc-head";
   const words = doc.word_count.toLocaleString();
   const mins = Math.max(1, Math.round(doc.word_count / 200));
-  head.textContent = `${doc.kind} · ${words} words · about ${mins} min`;
+  const extent = doc.pages.length
+    ? `${doc.pages.length} ${doc.pages.length === 1 ? "page" : "pages"} · ` : "";
+  head.textContent = `${doc.kind} · ${extent}${words} words · about ${mins} min`;
   el.article.append(head);
 
   // Consecutive list items share one <ul>, so they read as a list.
@@ -197,12 +209,15 @@ function render(doc) {
 
   el.docTitle.textContent = doc.title;
   el.start.style.display = "none";
-  el.article.classList.add("visible");
   el.player.classList.add("visible");
   el.scroll.classList.add("has-player");
   el.btnNew.hidden = false;
-  el.scroll.scrollTop = 0;
   resetPlayer();
+  if (doc.pages.length) pages.open(doc, spans);
+  else pages.close();
+  setView(doc.pages.length ? localStorage.getItem("readout.view") || "page" : "text");
+  el.scroll.scrollTo({ top: 0, behavior: "instant" });
+  el.scroll.focus({ preventScroll: true });
   updateNow();
   updateTransport();
   prefetch(0); // start rendering before the user reaches for play
@@ -211,6 +226,11 @@ function render(doc) {
 function showStart() {
   resetPlayer();
   article = null;
+  spans = [];
+  pages.close();
+  pages.show(false);
+  el.pagebar.hidden = true;
+  el.scroll.classList.remove("paged");
   el.article.classList.remove("visible");
   el.player.classList.remove("visible");
   el.scroll.classList.remove("has-player");
@@ -218,6 +238,130 @@ function showStart() {
   el.btnNew.hidden = true;
   el.docTitle.textContent = "Readout";
   hideStatus();
+}
+
+/* ---- page view -------------------------------------------------------- */
+/*
+ * A paginated document has two views of the same sentences: its own pages,
+ * and the text alone. Both use the player's sentence numbers, so switching
+ * never loses the place.
+ */
+
+let view = "text"; // page | text
+
+const pages = new PageView({
+  root: $("pages"),
+  scroller: el.scroll,
+  fetchPage: async (n, width) => {
+    const res = await api(`/page?doc=${article.doc_id}&n=${n}&w=${width}`, { raw: true });
+    return new Blob([await res.arrayBuffer()], { type: res.headers.get("content-type") });
+  },
+  onSentence: readFrom,
+  onChange: updatePagebar,
+});
+
+function setView(next) {
+  view = next;
+  const paged = Boolean(article && article.pages.length);
+  el.article.classList.toggle("visible", view === "text");
+  el.pagebar.hidden = !paged;
+  el.scroll.classList.toggle("paged", paged);
+  pages.show(paged && view === "page");
+  $("zoom").style.visibility = view === "page" ? "" : "hidden";
+  $("view-page").setAttribute("aria-pressed", view === "page");
+  $("view-text").setAttribute("aria-pressed", view === "text");
+  updatePagebar();
+}
+
+function switchView(next) {
+  if (next === view) return;
+  const page = currentPage();
+  localStorage.setItem("readout.view", next);
+  setView(next);
+  // Land on the sentence being read, if it was in sight, or the same page.
+  const reading = player.state !== "idle" && spans[player.index].rects[0]?.[0] === page;
+  if (!reading) return goToPage(page);
+  if (view === "page") pages.reveal(player.index, false);
+  else sentenceNode(player.index)?.scrollIntoView({ block: "center", behavior: "instant" });
+}
+
+/** The page in view, counted from 0. The text view knows it by its blocks. */
+function currentPage() {
+  if (view === "page") return pages.current;
+  let page = 0;
+  for (const node of el.article.children) {
+    const first = node.dataset.page === undefined ? node.firstElementChild : node;
+    if (first?.dataset.page === undefined) continue;
+    if (node.getBoundingClientRect().top > window.innerHeight * 0.4) break;
+    page = Number(first.dataset.page);
+  }
+  return page;
+}
+
+function goToPage(n) {
+  if (view === "page") return pages.goTo(n);
+  // A page can hold nothing but a figure; the text view has the next best.
+  const node = [...el.article.querySelectorAll("[data-page]")]
+    .find((b) => Number(b.dataset.page) >= n);
+  if (!node) return;
+  el.scroll.scrollTo({
+    top: el.scroll.scrollTop + node.getBoundingClientRect().top - 96, behavior: "instant",
+  });
+}
+
+function updatePagebar() {
+  if (!article || !article.pages.length) { el.follow.hidden = true; return; }
+  const page = currentPage();
+  const last = article.pages.length - 1;
+  if (document.activeElement !== el.pageNumber) el.pageNumber.value = page + 1;
+  $("page-count").textContent = `of ${article.pages.length}`;
+  $("page-prev").disabled = page <= 0;
+  $("page-next").disabled = page >= last;
+  $("zoom-level").textContent = `${pages.percent}%`;
+  el.follow.hidden = view !== "page" || player.state === "idle"
+    || pages.isVisible(player.index);
+}
+
+function initPages() {
+  $("view-page").addEventListener("click", () => switchView("page"));
+  $("view-text").addEventListener("click", () => switchView("text"));
+  $("page-prev").addEventListener("click", () => goToPage(currentPage() - 1));
+  $("page-next").addEventListener("click", () => goToPage(currentPage() + 1));
+  $("zoom-in").addEventListener("click", () => pages.zoomBy(1.2));
+  $("zoom-out").addEventListener("click", () => pages.zoomBy(1 / 1.2));
+  $("zoom-fit").addEventListener("click", () => pages.zoomFit());
+  el.follow.addEventListener("click", () => pages.reveal(player.index));
+
+  // Select on click, not on focus: WebKit drops a selection made on focus
+  // when the mouse comes up, and typing then adds to the old number.
+  el.pageNumber.addEventListener("click", () => el.pageNumber.select());
+  el.pageNumber.addEventListener("blur", updatePagebar);
+  el.pageNumber.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      const n = parseInt(el.pageNumber.value, 10);
+      if (n >= 1) goToPage(Math.min(n, article.pages.length) - 1);
+      el.scroll.focus({ preventScroll: true });
+    } else if (e.key === "Escape") {
+      e.stopPropagation();
+      el.scroll.focus({ preventScroll: true });
+    }
+  });
+
+  let queued = false;
+  el.scroll.addEventListener("scroll", () => {
+    if (queued || view === "page" || !article || !article.pages.length) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; updatePagebar(); });
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (!e.metaKey || !pages.shown) return;
+    if (e.key === "=" || e.key === "+") pages.zoomBy(1.2);
+    else if (e.key === "-") pages.zoomBy(1 / 1.2);
+    else if (e.key === "0") pages.zoomFit();
+    else return;
+    e.preventDefault();
+  });
 }
 
 /* ---- loading ---------------------------------------------------------- */
@@ -322,9 +466,7 @@ function synth(index) {
   if (player.cache.has(index)) return Promise.resolve(player.cache.get(index));
   if (player.inflight.has(index)) return player.inflight.get(index);
 
-  const span = article && article.blocks
-    .flatMap((b) => b.spans)
-    .find((s) => s.index === index);
+  const span = spans[index];
   if (!span) return Promise.reject(new Error("No such sentence"));
 
   const task = (async () => {
@@ -368,13 +510,13 @@ function stopSource() {
   }
 }
 
-async function playCurrent() {
+async function playCurrent({ advancing = false } = {}) {
   if (!article) return;
   const epoch = ++player.epoch;
   const index = player.index;
 
   setPlayIcon(true);
-  highlight(index);
+  highlight(index, { advancing });
   prefetch(index + 1);
 
   let buffer;
@@ -405,7 +547,7 @@ async function playCurrent() {
       return;
     }
     player.index += 1;
-    playCurrent();
+    playCurrent({ advancing: true });
   };
   source.start(0, Math.min(player.offset, buffer.duration));
   player.source = source;
@@ -418,6 +560,7 @@ function setState(state) {
   setPlayIcon(state === "playing");
   if (state !== "playing") stopTicking();
   else startTicking();
+  updatePagebar();
 }
 
 function setPlayIcon(playing) {
@@ -434,6 +577,12 @@ async function toggle() {
     stopSource();
     setState("paused");
   } else {
+    // Nothing read yet and a later page on screen: start with what is being
+    // looked at, not with the title page.
+    if (player.state === "idle" && player.index === 0 && view === "page"
+        && pages.current > 0) {
+      player.index = Math.max(0, pages.firstSentence(pages.current));
+    }
     playCurrent();
   }
 }
@@ -449,15 +598,37 @@ function seek(index) {
   else { highlight(target); updateNow(); }
 }
 
+/** Start reading at a sentence, as clicking one does. */
+async function readFrom(index) {
+  const wasPlaying = player.state === "playing";
+  seek(index);
+  if (!wasPlaying && await ensureKokoro()) playCurrent();
+}
+
 /* ---- highlight -------------------------------------------------------- */
 
 let activeNode = null;
 
-function highlight(index) {
+const sentenceNode = (index) => el.article.querySelector(`.s[data-i="${index}"]`);
+
+/** Mark a sentence and bring it into view. When the voice merely `advancing`
+ *  finds you have scrolled off to look at something else, the page view stays
+ *  put and offers a way back instead of pulling you along. */
+function highlight(index, { advancing = false } = {}) {
   if (activeNode) activeNode.classList.remove("active");
-  activeNode = index < 0 ? null : el.article.querySelector(`.s[data-i="${index}"]`);
+  activeNode = index < 0 ? null : sentenceNode(index);
+  if (activeNode) activeNode.classList.add("active");
+
+  if (pages.shown) {
+    const following = !advancing || pages.isVisible(pages.active);
+    pages.mark(index);
+    if (following && index >= 0) pages.reveal(index);
+    updateNow();
+    updatePagebar();
+    return;
+  }
+  pages.mark(index);
   if (!activeNode) { updateNow(); return; }
-  activeNode.classList.add("active");
 
   // Keep the spoken line in the comfortable middle of the window rather than
   // letting it ride the bottom edge above the player bar.
@@ -688,10 +859,7 @@ function initEvents() {
   el.article.addEventListener("click", (e) => {
     const span = e.target.closest(".s");
     if (!span) return;
-    const index = Number(span.dataset.i);
-    const wasIdle = player.state !== "playing";
-    seek(index);
-    if (wasIdle) playCurrent();
+    readFrom(Number(span.dataset.i));
   });
 
   document.addEventListener("keydown", (e) => {
@@ -740,6 +908,7 @@ function initEvents() {
 
 async function boot() {
   initTheme();
+  initPages();
   initEvents();
   try {
     sidecar = await invoke("sidecar_info");

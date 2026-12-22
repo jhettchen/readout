@@ -14,6 +14,7 @@ import wave
 import io
 
 import numpy as np
+import pymupdf
 import pytest
 
 from readout.sidecar import Sidecar, _wav_bytes
@@ -253,3 +254,48 @@ class TestSelection:
         monkeypatch.setattr(sidecar, "capture_selection", lambda: None)
         _, body = call(server, "/selection")
         assert body["found"] is False and body["text"] == ""
+
+
+class TestPdfPages:
+    @pytest.fixture
+    def pdf_path(self, tmp_path):
+        doc = pymupdf.open()
+        for n in range(3):
+            doc.new_page().insert_text((72, 100), f"Page {'abc'[n]} says hello there.")
+        doc.save(str(tmp_path / "three.pdf"))
+        return str(tmp_path / "three.pdf")
+
+    def test_document_carries_pages_and_positions(self, server, pdf_path):
+        _, d = call(server, "/document", {"path": pdf_path})
+        assert d["kind"] == "pdf" and d["doc_id"] and len(d["pages"]) == 3
+        assert [b["spans"][0]["rects"][0][0] for b in d["blocks"]] == [0, 1, 2]
+
+    def test_page_image_is_served_by_id(self, server, pdf_path):
+        _, d = call(server, "/document", {"path": pdf_path})
+        r, body = call(server, f"/page?doc={d['doc_id']}&n=1&w=600", raw=True)
+        assert r.headers["Content-Type"] == "image/png" and body[:4] == b"\x89PNG"
+
+    @pytest.mark.parametrize("query", ["doc=nope&n=0", "n=0", "doc={id}&n=9", "doc={id}&n=x"])
+    def test_bad_page_requests_are_refused(self, server, pdf_path, query):
+        _, d = call(server, "/document", {"path": pdf_path})
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call(server, "/page?" + query.format(id=d["doc_id"]))
+        assert e.value.code == 400
+
+    def test_page_image_needs_the_token(self, server):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            call(server, "/page?doc=x&n=0", token=None)
+        assert e.value.code == 401
+
+    def test_old_documents_are_closed(self, server, pdf_path):
+        ids = [call(server, "/document", {"path": pdf_path})[1]["doc_id"] for _ in range(4)]
+        assert list(server.pdfs._files) == ids[-2:]
+
+    def test_parallel_page_requests(self, server, pdf_path):
+        """MuPDF is not thread-safe; the server is threaded."""
+        from concurrent.futures import ThreadPoolExecutor
+        _, d = call(server, "/document", {"path": pdf_path})
+        with ThreadPoolExecutor(8) as pool:
+            got = list(pool.map(lambda i: call(
+                server, f"/page?doc={d['doc_id']}&n={i % 3}&w=500", raw=True)[1], range(24)))
+        assert len({bytes(g) for g in got}) == 3

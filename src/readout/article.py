@@ -35,6 +35,9 @@ class Span:
     text: str
     start: int  # offset within the block's text
     end: int
+    # Where the sentence sits on a paginated source, one box per printed line:
+    # [page, x0, y0, x1, y1] in points. Empty for sources without pages.
+    rects: list[list[float]] = field(default_factory=list)
 
 
 @dataclass
@@ -51,6 +54,10 @@ class Article:
     source: str
     kind: str  # the source kind: pdf, epub, url, text, ...
     blocks: list[Block] = field(default_factory=list)
+    # [width, height] of each page in points, and the handle for fetching page
+    # images from the sidecar. Both are empty for sources without pages.
+    pages: list[list[float]] = field(default_factory=list)
+    doc_id: str = ""
 
     @property
     def sentences(self) -> list[Span]:

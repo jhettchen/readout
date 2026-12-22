@@ -25,7 +25,35 @@
     <select id="scheme" title="Colour scheme"></select>
   </div>
 
-  <div id="scroll">
+  <!-- Shown for paginated documents only. -->
+  <div id="pagebar" hidden>
+    <div class="segmented" role="group" aria-label="View">
+      <button id="view-page" title="Show the original pages">Page</button>
+      <button id="view-text" title="Show the text alone">Text</button>
+    </div>
+    <div class="pager">
+      <button class="icon" id="page-prev" title="Previous page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 15l7-7 7 7"/></svg>
+      </button>
+      <input id="page-number" type="text" inputmode="numeric" title="Go to page" aria-label="Page number" autocomplete="off" />
+      <span id="page-count"></span>
+      <button class="icon" id="page-next" title="Next page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 9l7 7 7-7"/></svg>
+      </button>
+    </div>
+    <div class="zoom" id="zoom">
+      <button class="icon" id="zoom-out" title="Zoom out (⌘−)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg>
+      </button>
+      <span id="zoom-level"></span>
+      <button class="icon" id="zoom-in" title="Zoom in (⌘+)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5v14"/></svg>
+      </button>
+      <button id="zoom-fit" title="Fit to the window width (⌘0)">Fit</button>
+    </div>
+  </div>
+
+  <div id="scroll" tabindex="-1">
     <!-- Start screen: paste box and URL field. -->
     <section id="start" class="wrap">
       <div>
@@ -73,6 +101,9 @@
 
     <!-- Rendered document. -->
     <article id="article" class="wrap"></article>
+
+    <!-- The same document as its original pages. -->
+    <div id="pages" hidden></div>
   </div>
 
   <!-- Fixed player bar. Phase 4 gives these controls their audio. -->
@@ -99,6 +130,9 @@
       <select id="speed" title="Speed"></select>
     </div>
   </footer>
+
+  <!-- Offered when you scroll away from the sentence being read. -->
+  <button id="follow" hidden>Back to sentence</button>
 
   <div id="status"></div>
   <div id="drop"><div class="box">Drop a document to read it</div></div>

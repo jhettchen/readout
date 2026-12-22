@@ -38,6 +38,7 @@ from .article import Article, from_document, from_text, from_trafilatura_xml
 from .engine import ENGINE_LABELS, ENGINE_REGISTRY, SAMPLE_RATE
 from .log import setup_logging
 from . import models
+from .pdf_structured import PdfFile
 from .sources import SourceError, from_file, from_url
 from .web_structured import structured_from_html_file, structured_from_url
 
@@ -112,6 +113,35 @@ def _synthesize(engine, text: str, voice: str, speed: float) -> tuple[bytes, flo
     return _wav_bytes(samples, rate), (samples.size / float(rate))
 
 
+class OpenPdfs:
+    """PDFs the UI is showing, so page images need not reopen the file.
+
+    Pages are asked for by an id issued here, never by path.
+    """
+
+    KEEP = 2  # the current document, and the last one while its requests drain
+
+    def __init__(self) -> None:
+        self._files: dict[str, PdfFile] = {}
+        self._lock = threading.Lock()
+
+    def add(self, pdf: PdfFile) -> str:
+        doc_id = secrets.token_urlsafe(8)
+        with self._lock:
+            self._files[doc_id] = pdf
+            stale = [self._files.pop(k) for k in list(self._files)[:-self.KEEP]]
+        for old in stale:
+            old.close()
+        return doc_id
+
+    def get(self, doc_id: str) -> PdfFile:
+        with self._lock:
+            pdf = self._files.get(doc_id)
+        if pdf is None:
+            raise ValueError("That document is no longer open")
+        return pdf
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Readout/1.0"
     protocol_version = "HTTP/1.1"
@@ -169,6 +199,11 @@ class Handler(BaseHTTPRequestHandler):
                 eid = (parse_qs(route.query).get("engine") or [""])[0]
                 return self._json(200, {"engine": eid,
                                         "voices": self.server.engines.voices(eid)})
+            if route.path == "/page":
+                q = {k: v[0] for k, v in parse_qs(route.query).items()}
+                image, kind = self.server.pdfs.get(q.get("doc", "")).render(
+                    int(q.get("n", 0)), int(q.get("w", 1200)))
+                return self._send(200, image, kind)
             if route.path == "/config":
                 return self._json(200, config.load_config())
             if route.path == "/selection":
@@ -235,10 +270,22 @@ class Handler(BaseHTTPRequestHandler):
             if path.lower().endswith((".html", ".htm")):
                 xml, title = structured_from_html_file(path)
                 return from_trafilatura_xml(xml, source=path, title=title)
+            if path.lower().endswith(".pdf"):
+                return self._pdf(path)
             return from_document(from_file(path))
         if body.get("text"):
             return from_text(str(body["text"]), source="Pasted text", kind="text")
         raise ValueError("Provide one of: text, path, url")
+
+    def _pdf(self, path: str) -> Article:
+        pdf = PdfFile(path)
+        try:
+            article = pdf.article()
+        except Exception:
+            pdf.close()
+            raise
+        article.doc_id = self.server.pdfs.add(pdf)
+        return article
 
     def _synthesize(self, body: dict) -> None:
         text = str(body.get("text") or "").strip()
@@ -266,11 +313,15 @@ class Handler(BaseHTTPRequestHandler):
 class Sidecar(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
+    # The default backlog of 5 resets connections when scrolling asks for a
+    # burst of page images at once.
+    request_queue_size = 64
 
     def __init__(self, host: str = "127.0.0.1", port: int = 0, token: str | None = None):
         super().__init__((host, port), Handler)
         self.token = token or secrets.token_urlsafe(32)
         self.engines = EngineCache()
+        self.pdfs = OpenPdfs()
 
     @property
     def port(self) -> int:
