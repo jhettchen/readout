@@ -56,7 +56,7 @@ let spans = [];
 /** The element each block became, for finding chapters. */
 let nodes = [];
 let sidecar = null;
-let settings = { engine: "kokoro", voices: {}, speed: 1.0 };
+let settings = { engine: "say", voices: {}, speed: 1.0 };
 
 /* ---- sidecar ---------------------------------------------------------- */
 
@@ -1171,6 +1171,7 @@ function updateTransport() {
 
 async function loadEngines() {
   const info = await api("/engines");
+  settings.engine = info.default_engine;
   settings.speed = 1.0;
 
   el.engine.replaceChildren();
@@ -1199,12 +1200,12 @@ async function loadVoices() {
   el.voice.replaceChildren(new Option("Loading…", ""));
   el.voice.disabled = true;
   try {
-    const { voices } = await api(`/voices?engine=${encodeURIComponent(engine)}`);
+    const { voices, default: first } = await api(`/voices?engine=${encodeURIComponent(engine)}`);
     el.voice.replaceChildren();
     for (const v of voices) el.voice.append(new Option(v, v));
     // Each engine remembers its own voice; they share no naming at all.
     const want = settings.voices[engine];
-    if (want && voices.includes(want)) el.voice.value = want;
+    el.voice.value = voices.includes(want) ? want : first;
     el.voice.disabled = false;
   } catch (e) {
     el.voice.replaceChildren(new Option("unavailable", ""));
@@ -1214,7 +1215,7 @@ async function loadVoices() {
 
 async function saveSettings() {
   settings.engine = el.engine.value;
-  settings.voices[el.engine.value] = el.voice.value;
+  if (el.voice.value) settings.voices[el.engine.value] = el.voice.value;
   settings.speed = parseFloat(el.speed.value);
   try {
     await api("/config", { method: "POST", body: settings });
@@ -1275,6 +1276,8 @@ async function pollModels() {
     clearInterval(modelPoll);
     showModelPrompt(false);
     say("Kokoro is ready.");
+    await loadVoices();
+    saveSettings();
     invalidateAudio();
     return;
   }
@@ -1364,19 +1367,21 @@ function initEvents() {
   });
 
   el.engine.addEventListener("change", async () => {
+    // Until Kokoro is downloaded it has no voices to list, and is not worth
+    // remembering as the choice: the prompt takes it from here.
+    if (!(await ensureKokoro())) return;
     await loadVoices();
     saveSettings();
     invalidateAudio();
-    ensureKokoro();
   });
 
   $("models-go").addEventListener("click", startModelDownload);
   $("models-cancel").addEventListener("click", () => {
     showModelPrompt(false);
-    // Fall back to a voice that works right now rather than leaving the
-    // user on an engine that cannot speak.
-    el.engine.value = "edge";
-    loadVoices().then(saveSettings);
+    // Go back to what was speaking before, or to the Mac's own voices. Never
+    // to Edge unasked: that would send the text to Microsoft.
+    el.engine.value = settings.engine === "kokoro" ? "say" : settings.engine;
+    loadVoices().then(() => { saveSettings(); invalidateAudio(); });
   });
   el.voice.addEventListener("change", () => { saveSettings(); invalidateAudio(); });
   el.speed.addEventListener("change", () => { saveSettings(); invalidateAudio(); });

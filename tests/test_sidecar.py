@@ -32,6 +32,9 @@ class StubEngine:
     def list_voices(self):
         return ["stub-voice-a", "stub-voice-b"]
 
+    def default_voice(self, voices):
+        return voices[1]
+
     async def stream(self, text, voice, speed, lang="en-us", cancel_event=None):
         self.calls.append((text, voice, speed))
         n = int(self.sample_rate * self.seconds)
@@ -92,6 +95,10 @@ class TestRoutes:
         _, body = call(server, "/engines")
         assert {e["id"] for e in body["engines"]} == {"kokoro", "say", "edge"}
         assert body["speeds"]
+
+    def test_starts_on_a_voice_that_needs_no_download_or_network(self, server):
+        _, body = call(server, "/engines")
+        assert body["default_engine"] == body["engines"][0]["id"] == "say"
 
     def test_voices_for_an_engine(self, server):
         _, body = call(server, "/voices?engine=edge")

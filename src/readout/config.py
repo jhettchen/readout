@@ -7,8 +7,9 @@ import os
 from pathlib import Path
 
 SAMPLE_RATE = 24000
-DEFAULT_ENGINE = "kokoro"
-DEFAULT_VOICE = "af_heart"  # backward-compatible Kokoro default
+# The Mac's own voices work at once; Kokoro sounds better, but needs a large
+# download first, so it is something to choose rather than where to start.
+DEFAULT_ENGINE = "say"
 DEFAULT_VOICES = {
     "kokoro": "af_heart",
     "say": "Samantha",

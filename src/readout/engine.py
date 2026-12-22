@@ -27,6 +27,8 @@ from typing import AsyncGenerator
 
 import numpy as np
 
+from .config import DEFAULT_VOICES
+
 log = logging.getLogger(__name__)
 
 # ~200 ms per chunk at 24000 Hz.
@@ -66,6 +68,11 @@ class Engine:
     def list_voices(self) -> list[str]:  # pragma: no cover - abstract
         raise NotImplementedError
 
+    def default_voice(self, voices: list[str]) -> str:
+        """The voice to start on, out of the ones this engine has."""
+        want = DEFAULT_VOICES.get(self.id, "")
+        return want if want in voices else (voices or [""])[0]
+
     async def stream(
         self,
         text: str,
@@ -81,7 +88,7 @@ class KokoroEngine(Engine):
     """Thin wrapper around kokoro-onnx exposing only what the app needs."""
 
     id = "kokoro"
-    name = "Kokoro (local)"
+    name = "Kokoro (natural)"
 
     def __init__(self, model_path: str, voices_path: str):
         super().__init__()
@@ -116,11 +123,19 @@ class KokoroEngine(Engine):
         log.info("Synthesis stream finished")
 
 
+# The Mac's sound effects and singing voices, which it lists among the rest.
+_NOVELTY = frozenset({
+    "Albert", "Bad News", "Bahh", "Bells", "Boing", "Bubbles", "Cellos",
+    "Deranged", "Good News", "Hysterical", "Jester", "Organ", "Pipe Organ",
+    "Superstar", "Trinoids", "Whisper", "Wobble", "Zarvox",
+})
+
+
 class SayEngine(Engine):
     """macOS built-in ``say`` voices (local, no network, better lexicon)."""
 
     id = "say"
-    name = "macOS say (local)"
+    name = "Mac voices"
 
     def list_voices(self) -> list[str]:
         try:
@@ -142,6 +157,19 @@ class SayEngine(Engine):
                 result.append(v)
         log.info("say voices: %d", len(result))
         return result
+
+    def default_voice(self, voices: list[str]) -> str:
+        # The same voice goes by several names, depending on the macOS version
+        # and on whether a better copy of it was downloaded: "Samantha",
+        # "Samantha (English (US))", "Samantha (Enhanced)".
+        want = DEFAULT_VOICES[self.id]
+        same = [v for v in voices if v.split(" (")[0] == want]
+        for better in ("(Premium)", "(Enhanced)"):
+            for v in same:
+                if v.endswith(better):
+                    return v
+        plain = [v for v in voices if v not in _NOVELTY]
+        return (same or plain or voices or [""])[0]
 
     async def stream(
         self,
@@ -188,7 +216,7 @@ class EdgeTTSEngine(Engine):
     """Azure neural voices via the free edge-tts service (cloud)."""
 
     id = "edge"
-    name = "Edge TTS (cloud)"
+    name = "Edge (online)"
 
     def list_voices(self) -> list[str]:
         return list(EDGE_VOICES)
@@ -268,8 +296,8 @@ EDGE_VOICES = [
 ]
 
 ENGINE_REGISTRY: dict[str, type[Engine]] = {
-    "kokoro": KokoroEngine,
     "say": SayEngine,
+    "kokoro": KokoroEngine,
     "edge": EdgeTTSEngine,
 }
 

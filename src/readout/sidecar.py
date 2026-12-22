@@ -82,8 +82,11 @@ class EngineCache:
             return cls(str(model), str(voices))
         return cls()
 
-    def voices(self, engine_id: str) -> list[str]:
-        return list(self.get(engine_id).list_voices())
+    def voices(self, engine_id: str) -> tuple[list[str], str]:
+        """An engine's voices, and the one to start on."""
+        engine = self.get(engine_id)
+        voices = list(engine.list_voices())
+        return voices, engine.default_voice(voices)
 
 
 def _wav_bytes(samples: np.ndarray, sample_rate: int) -> bytes:
@@ -198,11 +201,12 @@ class Handler(BaseHTTPRequestHandler):
             if route.path == "/engines":
                 return self._json(200, {"engines": [
                     {"id": eid, "label": label} for eid, label in ENGINE_LABELS.items()
-                ], "speeds": config.SPEEDS, "default_voices": config.DEFAULT_VOICES})
+                ], "speeds": config.SPEEDS, "default_engine": config.DEFAULT_ENGINE})
             if route.path == "/voices":
                 eid = (parse_qs(route.query).get("engine") or [""])[0]
-                return self._json(200, {"engine": eid,
-                                        "voices": self.server.engines.voices(eid)})
+                voices, default = self.server.engines.voices(eid)
+                return self._json(200, {"engine": eid, "voices": voices,
+                                        "default": default})
             if route.path == "/page":
                 q = {k: v[0] for k, v in parse_qs(route.query).items()}
                 pdf = self.server.documents.get(q.get("doc", ""))
