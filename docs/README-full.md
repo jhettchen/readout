@@ -173,11 +173,17 @@ A PDF opens as its own pages, with the sentence being read marked on the page.
 - Type a page number to jump to it; **⌘+**, **⌘−** and **⌘0** zoom, as does a
   pinch.
 - Running headers, footers and page numbers stay on the page but are not read.
+- Footnotes, and the small numbers that point to them, are shown and not read.
+  A sentence that a footnote or the end of a page cuts in two is read as one.
+- Brackets that only point elsewhere are skipped, as in books.
 - Scroll away while it reads and the page stays where you put it; "Back to
   sentence" returns.
 
 A PDF stores words at positions, not paragraphs, so sentences are rebuilt from
-the layout. Ordinary prose in one or more columns works well. Tables, equations
+the layout. A footnote is recognised as small type at the foot of a page that
+starts with a number, or a mark such as `*`, that the text above also has.
+Notes gathered at the end of a chapter or book are read like any other text.
+Ordinary prose in one or more columns works well. Tables, equations
 and code are read in whatever order they were drawn. Scanned PDFs have no text
 to read and are refused.
 
@@ -249,7 +255,7 @@ In development the Rust shell falls back to running the sidecar through
 A bundled sidecar always wins when one is present.
 
 ```bash
-uv run pytest                # 329 tests
+uv run pytest                # 350 tests
 uv run readout-sidecar       # run the backend alone; prints port and token
 ```
 

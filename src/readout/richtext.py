@@ -170,6 +170,14 @@ def sentences(text: str, marks: list[list]) -> list[Span]:
             for said, place in _split([(text, marks)], [], prose=False)]
 
 
+def spoken_sentences(text: str, marks: list[list],
+                     kind: str = PARAGRAPH) -> list[tuple[str, int, int]]:
+    """A block's sentences as (what is said, start, end), for a reader that
+    makes its own spans."""
+    return [(said, *place[0])
+            for said, place in _split([(text, marks)], [], prose=kind in _PROSE)]
+
+
 def voice(blocks: list[Block], joins: list[str] | None = None) -> None:
     """Work out what is said for a paragraph, which may be in several pieces.
 

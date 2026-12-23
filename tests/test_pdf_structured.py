@@ -5,7 +5,7 @@ from __future__ import annotations
 import pymupdf
 import pytest
 
-from readout.pdf_structured import PdfFile
+from readout.pdf_structured import PdfFile, _split_raised
 from readout.sources import NoTextError, SourceError
 
 PROSE = ("The first sentence is long enough to wrap over more than one line of "
@@ -204,3 +204,153 @@ def test_outline_gives_titles_levels_and_places(tmp_path):
 def test_no_outline_is_an_empty_one(tmp_path):
     a = build(tmp_path / "a.pdf", lambda p, n: lines(p, 72, 100, ["Hello there."])).article()
     assert a.outline == []
+
+
+# -- footnotes and references ------------------------------------------------
+
+
+def note_page(p, body, notes):
+    """Body lines at 11 points, and notes at 8 at the foot."""
+    lines(p, 72, 100, body)
+    lines(p, 72, 700, notes, size=8, step=10)
+
+
+def notes_of(article):
+    return [b.text for b in article.blocks if b.kind == "note"]
+
+
+def test_a_footnote_is_shown_and_not_read(tmp_path):
+    a = build(tmp_path / "a.pdf", lambda p, n: note_page(
+        p, ["It is never interpreted.1 Even if", "it seems to be, there is more.",
+            "The page goes on for a while after that."],
+        ["1 A note in small type, which runs", "on to a second line.", "2 Another."])).article()
+    assert texts(a) == ["It is never interpreted.", "Even if it seems to be, there is more.",
+                        "The page goes on for a while after that."]
+    assert notes_of(a) == ["1 A note in small type, which runs on to a second line.",
+                           "2 Another."]
+    first = a.blocks[0]
+    assert [first.text[x:y] for x, y, name in first.marks if name == "noteref"] == ["1"]
+
+
+def test_small_type_with_no_number_in_the_text_is_read(tmp_path):
+    a = build(tmp_path / "a.pdf", lambda p, n: note_page(
+        p, ["Body text that has no numbers in it."], ["1 Not a note, for all we know."])).article()
+    assert notes_of(a) == []
+    assert "Not a note, for all we know." in " ".join(texts(a))
+
+
+def test_small_type_above_the_text_is_not_a_footnote(tmp_path):
+    def draw(p, n):
+        lines(p, 72, 100, ["Something was said.1"])
+        lines(p, 72, 130, ["1 A row in small type"], size=8)
+        lines(p, 72, 160, ["The text goes on below it for a while longer,",
+                           "over more than one line, as text will do."])
+    assert notes_of(build(tmp_path / "a.pdf", draw).article()) == []
+
+
+def test_a_long_footnote_ends_on_the_next_page(tmp_path):
+    def draw(p, n):
+        if n == 0:
+            note_page(p, ["The text says so.* It then goes on to the"],
+                      ["* This note is too long for its page and"])
+        else:
+            note_page(p, ["next page and stops there."], ["finishes on the next."])
+    a = build(tmp_path / "a.pdf", draw, pages=2).article()
+    assert texts(a) == ["The text says so.", "It then goes on to the next page and stops there."]
+    assert notes_of(a) == ["* This note is too long for its page and", "finishes on the next."]
+
+
+def test_the_next_page_joins_on_after_a_numbered_end(tmp_path):
+    """"done.1" ends its paragraph, though the line ends in a digit."""
+    def draw(p, n):
+        if n == 0:
+            note_page(p, ["A first paragraph here, which is now done.1"], ["1 A note."])
+        else:
+            lines(p, 72, 100, ["Another begins on the next page."])
+    a = build(tmp_path / "a.pdf", draw, pages=2).article()
+    assert texts(a) == ["A first paragraph here, which is now done.",
+                        "Another begins on the next page."]
+
+
+def word(text, *raised):
+    box = pymupdf.Rect(0, 0, 10 * len(text), 10)
+    return [(t, ref) for t, _, ref in _split_raised(
+        text, box, [(n, pymupdf.Rect(10 * at, 0, 10 * (at + len(n)), 5)) for n, at in raised])]
+
+
+def test_raised_numbers_are_found_in_words():
+    assert word("so.1", ("1", 3)) == [("so.1", (3, 4))]
+    assert word('so."12,', ("12", 4)) == [('so."12,', (4, 6))]
+    assert word("17", ("17", 0)) == [("17", (0, 2))]
+    assert word("it.1The", ("1", 3)) == [("it.1", (3, 4)), ("The", None)]
+
+
+@pytest.mark.parametrize("text", ["km2", "m2", "x2", "102", "E=mc2"])
+def test_powers_are_not_footnote_numbers(text):
+    assert word(text, ("2", len(text) - 1)) == [(text, None)]
+
+
+def test_references_are_skipped_and_the_boxes_stay_right(tmp_path):
+    pdf = build(tmp_path / "a.pdf", lambda p, n: lines(p, 72, 100, [
+        "The origin I shall discuss later. [Cf. pp.", "494 and 520.] Moreover this (1908) is so."]))
+    a = pdf.article()
+    assert texts(a) == ["The origin I shall discuss later.", "Moreover this is so."]
+    x0, y0, x1, y1 = a.sentences[1].rects[0][1:]
+    # A little in from the edges, or it catches the line above as well.
+    inside = pymupdf.Rect(x0, y0 + 4, x1, y1 - 4)
+    assert pdf.doc[0].get_textbox(inside).strip() == "Moreover this (1908) is so."
+
+
+def test_a_spaced_ellipsis_does_not_end_a_paragraph(tmp_path):
+    a = build(tmp_path / "a.pdf", lambda p, n: lines(p, 72, 100, [
+        "The first line runs on . . . and then it is", "followed by another ... which ends."])).article()
+    assert len(a.blocks) == 1
+
+
+def test_contents_entries_stay_apart(tmp_path):
+    a = build(tmp_path / "a.pdf", lambda p, n: lines(p, 72, 100, [
+        "The First Part . . . . . . . 12", "The Second Part ........ 30", "The Third Part ... 41"])).article()
+    assert len(a.blocks) == 3
+
+
+def test_a_header_seen_once_is_known_by_its_place(tmp_path):
+    def draw(p, n):
+        lines(p, 72, 40, ["The Book" if n != 9 else "A Short Section"], size=10)
+        lines(p, 72, 200, [f"Body of page {'abcdefghijkl'[n]} goes here."])
+    a = build(tmp_path / "a.pdf", draw, pages=12).article()
+    assert texts(a) == [f"Body of page {c} goes here." for c in "abcdefghijkl"]
+
+
+def test_a_table_where_a_header_would_be_is_read(tmp_path):
+    """Rows at the top of a page, under column titles that repeat."""
+    def draw(p, n):
+        cells = ("Morning", "Midday", "Night") if n % 2 else (
+            f"drug {'abcdefghijklmnopqrst'[n]} 2mg", "none", "half")
+        for i, cell in enumerate(cells):
+            p.insert_text((72 + 150 * i, 60), cell, fontsize=9)
+        lines(p, 72, 200, [f"Body of page {'abcdefghijklmnopqrst'[n]} goes here."])
+    said = " ".join(texts(build(tmp_path / "a.pdf", draw, pages=20).article()))
+    assert all(f"drug {c} 2mg" in said for c in "acegikmoqs")
+
+
+@pytest.mark.parametrize("first, second", [
+    ("That goes for the passage quoted by Artigues (1884,", "43) as well as for others."),
+    ("Speeches are made up in just the same way [see above, pp. 206", "f. and 321.] all along."),
+    ("I was prepared to deny that I considered that", "R. was a fool, through and through."),
+])
+def test_a_line_of_prose_that_looks_like_a_list_entry(tmp_path, first, second):
+    a = build(tmp_path / "a.pdf", lambda p, n: lines(p, 72, 100, [first, second])).article()
+    assert len(a.blocks) == 1
+
+
+def test_list_entries_stay_apart_without_punctuation(tmp_path):
+    a = build(tmp_path / "a.pdf", lambda p, n: lines(p, 72, 100, [
+        "These are the things that you will need", "A. some flour from the shop round the corner",
+        "B. some butter out of the big fridge", "C. sugar"])).article()
+    assert [b.text[:2] for b in a.blocks] == ["Th", "A.", "B.", "C."]
+
+
+def test_the_word_count_is_of_what_is_read(tmp_path):
+    a = build(tmp_path / "a.pdf", lambda p, n: note_page(
+        p, ["Four words are here.1", "And here are five more."], ["1 A note."])).article()
+    assert a.word_count == 9

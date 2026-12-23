@@ -10,7 +10,9 @@ sentence that wraps over a column or a page is still one sentence, and
 reading it as two is the most audible way to get a PDF wrong.
 
 Running headers, footers and page numbers stay visible on the page but are
-left out of the text, so they are never read aloud.
+left out of the text, so they are never read aloud. Footnotes are not read
+either, nor the numbers pointing at them. Nothing in a PDF says what is one, so
+a line is only taken for a footnote if the page above has its number.
 """
 
 from __future__ import annotations
@@ -24,9 +26,9 @@ from pathlib import Path
 
 import pymupdf
 
-from .article import (HEADING, LIST_ITEM, PARAGRAPH, Article, Block, OutlineEntry, Span,
-                      _number)
-from .sentences import split_sentences
+from .article import (HEADING, LIST_ITEM, NOTE, PARAGRAPH, Article, Block, OutlineEntry,
+                      Span, _number)
+from .richtext import NOTEREF, spoken_sentences
 from .sources import NoTextError
 from .sources.pdf import open_pdf
 
@@ -50,6 +52,20 @@ _PAGE_NUMBER = re.compile(
     r"^(?:page\s+)?[-–—\s]*(?:\d{1,4}|[ivxlc]{1,7})[-–—\s]*(?:(?:of|/)\s*\d{1,4})?$",
     re.IGNORECASE)
 
+# What a raised number or symbol pointing at a footnote looks like, and the
+# short things before one that make it a power or a unit instead: "km2", "x2".
+_RAISED = re.compile(r"\d{1,3}|[*†‡§]{1,3}")
+_POWER = re.compile(r"(?:^|[\d=(/·×])(?:[A-Za-z]|[cmkd]m|mc|\d*)$")
+# The same, set like the rest of the word, as scanned text often has it.
+_STUCK = re.compile(r"(?:[^\W\d_]{2}|[.!?,;:'\"’”)\]])(\d{1,3}|[*†‡§]{1,3})$")
+_STRAY = re.compile(r"([^\W\d_]{3,})[.!?,;'\"’”)\]]+(\d{1,2})$")
+_ABBREVIATED = frozenset("fig figs vol vols chap sec nos cit ibid art col".split())
+_ESTABLISHED = 10  # raised numbers, after which a stuck one is taken for another
+_LABEL = re.compile(r"(\d{1,3}|[*†‡§]{1,3})(?=$|[^\W\d_]|[\[(\"'“‘«.])")
+_SMALL = 0.95  # of body size, at most, for the type footnotes are set in
+_MOSTLY = 0.75  # how much under a footnote is small; sizes in scans waver
+
+_SPOT = 0.2  # share of pages with a header in one place, for it to be the place
 _MARGIN = 0.12  # how far into the page, top and bottom, furniture can sit
 
 
@@ -57,6 +73,13 @@ _MARGIN = 0.12  # how far into the page, top and bottom, furniture can sit
 class _Word:
     text: str
     rect: tuple[float, float, float, float]
+    # Where in the text a footnote number sits: "it.1" is ("it.1", ..., (3, 4)).
+    ref: tuple[int, int] | None = None
+
+    @property
+    def said(self) -> str:
+        return self.text if self.ref is None else (
+            self.text[:self.ref[0]] + self.text[self.ref[1]:])
 
 
 @dataclass
@@ -77,7 +100,8 @@ class _Line:
 
     @property
     def text(self) -> str:
-        return " ".join(w.text for w in self.words)
+        """The words, without footnote numbers: "so.1" does end a sentence."""
+        return " ".join(t for w in self.words if (t := w.said))
 
 
 @dataclass
@@ -109,6 +133,7 @@ def _page_lines(page: pymupdf.Page, number: int) -> list[_Line]:
     # Font details live in the "dict" output and word boxes in "words"; both
     # come from one text page, so block and line numbers agree.
     fonts: dict[tuple[int, int], tuple[float, bool]] = {}
+    raised: dict[tuple[int, int], list[tuple[str, pymupdf.Rect]]] = {}
     for block in page.get_text("dict", textpage=tp)["blocks"]:
         for i, line in enumerate(block.get("lines", [])):
             weight: Counter = Counter()
@@ -117,6 +142,10 @@ def _page_lines(page: pymupdf.Page, number: int) -> list[_Line]:
                 chars = len(span["text"].strip())
                 if not chars:
                     continue
+                if (span["flags"] & pymupdf.TEXT_FONT_SUPERSCRIPT
+                        and _RAISED.fullmatch(span["text"].strip())):
+                    raised.setdefault((block["number"], i), []).append(
+                        (span["text"].strip(), pymupdf.Rect(span["bbox"])))
                 weight[round(span["size"] * 2) / 2] += chars
                 bold = bold and bool(span["flags"] & pymupdf.TEXT_FONT_BOLD)
             dx, dy = line["dir"]
@@ -130,11 +159,30 @@ def _page_lines(page: pymupdf.Page, number: int) -> list[_Line]:
     for x0, y0, x1, y1, text, block_no, line_no, _ in page.get_text("words", textpage=tp):
         if (block_no, line_no) not in fonts:
             continue
-        r = pymupdf.Rect(x0, y0, x1, y1) * turn
-        grouped.setdefault((block_no, line_no), []).append(_Word(text, tuple(r)))
+        box = pymupdf.Rect(x0, y0, x1, y1)
+        for part, where, ref in _split_raised(text, box, raised.get((block_no, line_no), ())):
+            grouped.setdefault((block_no, line_no), []).append(
+                _Word(part, tuple(where * turn), ref))
 
     lines = [_Line(number, words, *fonts[key]) for key, words in grouped.items()]
     return _join_rows(lines)
+
+
+def _split_raised(text: str, box: pymupdf.Rect, raised) -> list[tuple]:
+    """A word as (text, box, where its footnote number is), in two if the next
+    word runs straight on from the number: "it.1The"."""
+    for number, at in raised:
+        if not box.x0 - 1 <= (at.x0 + at.x1) / 2 <= box.x1 + 1:
+            continue
+        start = text.rfind(number)
+        if start < 0 or _POWER.search(text[:start]) and text != number:
+            continue
+        end = start + len(number)
+        if not any(c.isalnum() for c in text[end:]):
+            return [(text, box, (start, end))]
+        return [(text[:end], pymupdf.Rect(box.x0, box.y0, at.x1, box.y1), (start, end)),
+                (text[end:], pymupdf.Rect(at.x1, box.y0, box.x1, box.y1), None)]
+    return [(text, box, None)]
 
 
 def _join_rows(lines: list[_Line]) -> list[_Line]:
@@ -184,6 +232,11 @@ def _drop_furniture(pages: list[list[_Line]], heights: list[float],
         seen.update({key(ln) for ln in lines
                      if in_margin(ln, height) and ln.size <= body * 1.15})
     needed = 2 if len(pages) <= 5 else 3
+    spots: Counter = Counter()  # on how many pages a header sits just there
+    for lines, height in zip(pages, heights):
+        spots.update({(round(ln.y0), ln.size) for ln in lines
+                      if in_margin(ln, height) and seen[key(ln)] >= needed})
+    usual = max(8, _SPOT * len(pages))
 
     kept = []
     for lines, height in zip(pages, heights):
@@ -196,19 +249,134 @@ def _drop_furniture(pages: list[list[_Line]], heights: list[float],
             if seen[key(ln)] >= needed:
                 return True
             outermost = ln.y0 <= top + 2 or ln.y1 >= bottom - 2
+            if outermost and ln.size != body and spots[round(ln.y0), ln.size] >= usual:
+                # A title and a page number. More than that is a row of a table.
+                return sum(abs(other.y0 - ln.y0) <= 2 for other in lines) <= 2
             return outermost and bool(_PAGE_NUMBER.match(ln.text))
 
         kept.append([ln for ln in lines if not furniture(ln)])
     return kept
 
 
+# -- footnotes ---------------------------------------------------------------
+
+
+def _mark_strays(pages: list[list[_Line]]) -> None:
+    """In a document full of raised numbers, find those that were not raised."""
+    words = [w for lines in pages for ln in lines for w in ln.words]
+    if sum(w.ref is not None for w in words) < _ESTABLISHED:
+        return
+    for w in words:
+        m = _STRAY.search(w.text) if w.ref is None else None
+        if m and m[1].lower() not in _ABBREVIATED:
+            w.ref = m.span(2)
+
+
+def _take_notes(pages: list[list[_Line]], body: float) -> list[list[_Line]]:
+    """Take the footnotes off each page, and return them page by page.
+
+    They are the small type at the foot, from the first line that starts with
+    a number the text above also has. A note too long for its page finishes at
+    the foot of the next, with no number to go by.
+    """
+    taken: list[list[_Line]] = []
+    size = 0.0  # what the notes so far were set in
+
+    def small(ln: _Line) -> bool:
+        return ln.size <= _SMALL * body
+
+    for lines in pages:
+        by_height = sorted(lines, key=lambda ln: ln.y0)
+        notes: list[_Line] = []
+        for ln in by_height:
+            label = _LABEL.match(ln.words[0].text) if small(ln) else None
+            if not label or any(ln is n for n in notes):
+                continue
+            below = [b for b in by_height
+                     if b.y0 >= ln.y0 - 1 and b.x0 < ln.x1 and b.x1 > ln.x0]
+            size_of = [(len(b.text), small(b)) for b in below]
+            if (sum(n for n, is_small in size_of if is_small)
+                    < _MOSTLY * sum(n for n, _ in size_of)):
+                continue
+            if not any(c.isalpha() for b in below for c in b.text):
+                continue
+            above = [w for b in by_height if b.y0 < ln.y0 - 1 for w in b.words]
+            if _answer(label[1], above):
+                # Everything under it in this column, however narrow.
+                notes += [b for b in below if not any(b is n for n in notes)]
+
+        before = taken[-1] if taken else []
+        if before and not _finished(before[-1].text):
+            top = min((ln.y0 for ln in notes), default=float("inf"))
+            rest = [ln for ln in by_height if ln.y0 < top - 1]
+            more: list[_Line] = []
+            while rest and small(rest[-1]) and abs(rest[-1].size - size) <= 0.3:
+                more.append(rest.pop())
+            # Notes stand clear of the text. Without that gap it is only text
+            # whose size came out small, as it can in a scan.
+            if more and rest and more[-1].y0 - rest[-1].y1 > 0.25 * size:
+                notes += more
+        if notes:
+            notes = [ln for ln in lines if any(ln is n for n in notes)]
+            size = Counter(ln.size for ln in notes).most_common(1)[0][0]
+            lines[:] = [ln for ln in lines if not any(ln is n for n in notes)]
+        taken.append(notes)
+    return taken
+
+
+def _answer(label: str, above: list[_Word]) -> bool:
+    """Whether the text has the number a note starts with. Marks it if so."""
+    for w in above:
+        if w.ref and w.text[slice(*w.ref)] == label:
+            return True
+    for w in reversed(above):
+        m = _STUCK.search(w.text) if w.ref is None else None
+        if m and m[1] == label:
+            w.ref = m.span(1)
+            return True
+    return False
+
+
+def _note_paragraphs(lines: list[_Line]) -> list[_Para]:
+    paras: list[_Para] = []
+    for ln in lines:
+        if not paras or _LABEL.match(ln.words[0].text) and (
+                _finished(paras[-1].last.text) or ln.words[0].ref):
+            paras.append(_Para([], kind=NOTE))
+        paras[-1].lines.append(ln)
+    return paras
+
+
+def _finished(text: str) -> bool:
+    """Whether a line ends a sentence. "[Cf. pp." does not."""
+    return bool(_ENDS.search(text)) and not _open_bracket(text, "[")
+
+
+def _open_bracket(text: str, kinds: str = "[(") -> bool:
+    """Whether a bracket opened near the end of a line is still open."""
+    return any(text.rfind(k) > text.rfind("])"["[(".index(k)])
+               and len(text) - text.rfind(k) < 40 for k in kinds)
+
+
 # -- lines to paragraphs -----------------------------------------------------
 
 
 def _has_leader(ln: _Line) -> bool:
-    """A contents entry: a title, a run of dots, a page number."""
-    return (any(_LEADER.match(w.text) for w in ln.words)
-            or sum(w.text == "." for w in ln.words) >= 3)
+    """A contents entry: a title, a run of dots, a page number.
+
+    Three dots alone are an ellipsis, and old books space theirs out.
+    """
+    dots = 0
+    for n, w in enumerate(ln.words):
+        if w.text == "." or _LEADER.match(w.text):
+            dots += len(w.text)
+            continue
+        if dots >= 3 and n == len(ln.words) - 1 and _PAGE_NUMBER.match(w.text):
+            return True
+        if dots >= 6:
+            return True
+        dots = 0
+    return dots >= 6
 
 
 def _same_style(a: _Line, b: _Line) -> bool:
@@ -221,6 +389,23 @@ def _jumped(a: _Line, b: _Line) -> bool:
     return b.page != a.page or b.y0 < a.y0 - 3 * a.size
 
 
+def _opens_entry(para: _Para, b: _Line) -> bool:
+    """Whether line b starts a list entry: "6)", "b." or a bullet.
+
+    A line of prose can start the same way, when "[see p. 53]" or "my friend
+    R." is cut at the wrong place.
+    """
+    word = b.words[0].text
+    if not _is_marker(word):
+        return False
+    before = para.last.text
+    if _open_bracket(before) and word not in _BULLETS:
+        return False
+    initial = len(word) == 2 and word[0].isalpha() and word not in ("A.", "a.", "I.", "i.")
+    return not (initial and word[1] == "." and len(para.last.words) >= 6
+                and before[-1:].islower() and not _is_marker(para.first.words[0].text))
+
+
 def _breaks(para: _Para, b: _Line, pitch: float, body: float) -> bool:
     """Whether line b starts a new paragraph rather than continuing para."""
     a = para.last
@@ -228,7 +413,7 @@ def _breaks(para: _Para, b: _Line, pitch: float, body: float) -> bool:
         return True
     if b.x0 > a.x1 or b.x1 < a.x0 or b.y0 < a.y0 - 1:
         return True  # beside it, not below it: a table cell or a label
-    if _has_leader(a) or _has_leader(b) or _is_marker(b.words[0].text):
+    if _has_leader(a) or _has_leader(b) or _opens_entry(para, b):
         return True
 
     step = b.y1 - a.y1
@@ -257,9 +442,9 @@ def _continues(para: _Para, b: _Line) -> bool:
             and b.page - a.page <= 1
             and _same_style(a, b)
             and (len(para.lines) > 1 or len(a.words) >= 6)
-            and not _ENDS.search(a.text)
+            and not _finished(a.text)
             and not _has_leader(a)
-            and not _is_marker(b.words[0].text))
+            and not _opens_entry(para, b))
 
 
 def _paragraphs(lines: list[_Line], body: float) -> list[_Para]:
@@ -297,6 +482,19 @@ def _paragraphs(lines: list[_Line], body: float) -> list[_Para]:
         current = _Para([ln])
         paras.append(current)
     return paras
+
+
+def _put_notes_back(paras: list[_Para], notes: list[list[_Line]]) -> list[_Para]:
+    """Each page's footnotes, after the last paragraph to start on it."""
+    out: list[_Para] = []
+    waiting = [(page, lines) for page, lines in enumerate(notes) if lines]
+    for p in paras:
+        while waiting and waiting[0][0] < p.first.page:
+            out += _note_paragraphs(waiting.pop(0)[1])
+        out.append(p)
+    for _, lines in waiting:
+        out += _note_paragraphs(lines)
+    return out
 
 
 def _attach_drop_caps(lines: list[_Line], body: float) -> list[_Line]:
@@ -340,6 +538,7 @@ def _classify(paras: list[_Para], body: float) -> None:
 
 def _block(para: _Para, compounds: set[str]) -> Block | None:
     text = ""
+    marks: list[list] = []
     # (start, end, page, line number, rect) for every word, by text offset.
     placed: list[tuple[int, int, int, int, tuple]] = []
     glue = False  # the previous word was hyphenated over a line end
@@ -358,6 +557,9 @@ def _block(para: _Para, compounds: set[str]) -> Block | None:
                     text = text[:-1]
             start = len(text)
             text += w.text
+            # A number opening a paragraph is its label, raised or not.
+            if w.ref and start + w.ref[0] > 0 and para.kind != NOTE:
+                marks.append([start + w.ref[0], start + w.ref[1], NOTEREF])
             placed.append((start, len(text), ln.page, n, w.rect))
             follows = para.lines[n + 1].words[0].text if n + 1 < len(para.lines) else ""
             glue = (i == len(words) - 1 and len(w.text) > 1
@@ -365,13 +567,16 @@ def _block(para: _Para, compounds: set[str]) -> Block | None:
     if not text.strip():
         return None
 
+    if para.kind == NOTE:
+        return Block(kind=NOTE, text=text)
+
     # "2.1." opening a heading or a list entry is not a sentence of its own.
-    found = [(s.start, s.end) for s in split_sentences(text)]
-    if len(found) > 1 and _NUMBERING.match(text[slice(*found[0])]):
-        found[:2] = [(found[0][0], found[1][1])]
+    found = spoken_sentences(text, marks, para.kind)
+    if len(found) > 1 and _NUMBERING.match(found[0][0]):
+        found[:2] = [(f"{found[0][0]} {found[1][0]}", found[0][1], found[1][2])]
 
     spans = []
-    for s_start, s_end in found:
+    for said, s_start, s_end in found:
         boxes: dict[tuple[int, int], list[float]] = {}
         for start, end, page, line, (x0, y0, x1, y1) in placed:
             if start >= s_end or end <= s_start:
@@ -381,10 +586,10 @@ def _block(para: _Para, compounds: set[str]) -> Block | None:
             box[2], box[3] = max(box[2], x1), max(box[3], y1)
         rects = [[page, *(round(v, 1) for v in box)]
                  for (page, _), box in boxes.items()]
-        spans.append(Span(0, text[s_start:s_end], s_start, s_end, rects))
+        spans.append(Span(0, said, s_start, s_end, rects))
     if not spans:
         return None
-    return Block(kind=para.kind, text=text, spans=spans, level=para.level)
+    return Block(kind=para.kind, text=text, spans=spans, level=para.level, marks=marks)
 
 
 def _outline(doc: pymupdf.Document, dims: list[tuple[float, float]]) -> list[OutlineEntry]:
@@ -422,9 +627,12 @@ def article_from_pdf(doc: pymupdf.Document, source: str, title: str) -> Article:
     body = weight.most_common(1)[0][0]
 
     pages = _drop_furniture(pages, [h for _, h in dims], body)
+    notes = _take_notes(pages, body)
+    _mark_strays(pages)
     lines = _attach_drop_caps([ln for page in pages for ln in page], body)
     paras = _paragraphs(lines, body)
     _classify(paras, body)
+    paras = _put_notes_back(paras, notes)
 
     # "well-" at a line end is a real hyphen if the document writes
     # "well-known" elsewhere, and a typesetter's one otherwise.

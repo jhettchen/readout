@@ -118,7 +118,9 @@ class Article:
 
     @property
     def word_count(self) -> int:
-        return sum(len(b.text.split()) for b in self.blocks)
+        """How many words are read, which leaves out footnotes: the time a
+        document takes is worked out from this."""
+        return sum(len(s.text.split()) for s in self.sentences)
 
     def sentence(self, index: int) -> Span | None:
         for b in self.blocks:
